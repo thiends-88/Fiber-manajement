@@ -11,7 +11,7 @@ import { Maximize2, Minimize2 } from "lucide-react";
 // Memenuhi viewport aplikasi, termasuk di iframe/ponsel tanpa izin Fullscreen API.
 // Pohon DOM peta tidak dipindah/remount: zoom, layer dan popup tetap dipertahankan.
 const MapViewport = forwardRef(function MapViewport(
-  { children, ready, pointCount, routeCount, onResize },
+  { children, ready, pointCount, routeCount, onResize, fullPageControls },
   ref,
 ) {
   const [fullPage, setFullPage] = useState(false);
@@ -37,6 +37,11 @@ const MapViewport = forwardRef(function MapViewport(
     toggle.current?.focus({ preventScroll: true });
     function onKey(event) {
       if (event.key === "Escape") {
+        // IME dan combobox menangani Escape lebih dahulu. Capture tidak boleh
+        // menutup layar penuh sebelum saran sempat ditutup oleh input.
+        const search = event.target?.closest?.(".device-search");
+        if (event.isComposing || event.keyCode === 229 ||
+          search?.querySelector('[role="combobox"][aria-expanded="true"]')) return;
         event.preventDefault();
         event.stopPropagation();
         setFullPage(false);
@@ -115,6 +120,7 @@ const MapViewport = forwardRef(function MapViewport(
           {fullPage ? "Keluar layar penuh" : "Peta layar penuh"}
         </button>
       </div>
+      {fullPage && fullPageControls && <div className="network-map-fullpage-controls">{fullPageControls}</div>}
       <div className="network-map-stage" id={stageId}>
         {children}
       </div>

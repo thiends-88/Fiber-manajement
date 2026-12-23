@@ -1,6 +1,7 @@
 // Laporan memakai mesin jalur yang sama dengan Alur Core. Daftar feeder ODC
 // atau nomor interface yang kembar tidak dipakai untuk menebak sumber ODP.
 import { buildInterfaceRoutes } from "./interface-routes.js";
+import { deviceSearchKind, hasSearchDevice, matchesDeviceText } from "./device-search.js";
 import { interfaceDetails, interfaceLabel, sortInterfaces } from "./interfaces.js";
 import { colorForCoreInCable, coresPerTube, tubeForCoreInCable, PORT_STATUS } from "./fiber.js";
 
@@ -98,11 +99,12 @@ export function buildInterfaceReport(data = {}) {
   return { items, routes };
 }
 
-export function filterInterfaceReport(items, { oltId = "all", portId = "all", query = "" } = {}) {
-  const q = query.trim().toLowerCase();
+export function filterInterfaceReport(items, { oltId = "all", portId = "all", query = "", device = null } = {}) {
+  const kind = deviceSearchKind(query);
   return items.filter((item) => (oltId === "all" || String(item.olt?.id ?? item.port?.olt_id) === String(oltId))
     && (portId === "all" || (portId === "unmapped" ? item.unmapped : String(item.port?.id) === String(portId)))
-    && (!q || item.searchText.includes(q)));
+    && hasSearchDevice(item, device)
+    && (kind ? !!item[`${kind}Ids`]?.size : matchesDeviceText(query, item.searchText)));
 }
 
 export function summarizeInterfaceReport(items) {

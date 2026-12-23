@@ -16,6 +16,10 @@ function FakeCanvas(props) {
       )}
       data-fit={props.fitRevision}
       data-basemap={String(props.basemap)}
+      data-focus-key={props.focus?.key || ""}
+      data-focus-zoom={props.focus?.zoom || ""}
+      data-focus-search={String(!!props.focus?.fromSearch)}
+      data-focus-fullscreen={String(!!props.focus?.fromFullscreenSearch)}
     >
       {props.points.map((node) => (
         <button
@@ -29,10 +33,15 @@ function FakeCanvas(props) {
     </section>
   );
 }
-function Page() {
+function FakeFullCanvas(props) {
+  return <MapViewport ready pointCount={props.points.length} routeCount={props.routes.length} fullPageControls={props.fullPageControls}>
+    <div className="network-map-canvas" tabIndex={0}><FakeCanvas {...props} /></div>
+  </MapViewport>;
+}
+function Page({ fullViewport = false }) {
   const { user, status } = useAuth();
   return status === "ready" && user ? (
-    <Peta MapCanvasComponent={FakeCanvas} />
+    <Peta MapCanvasComponent={fullViewport ? FakeFullCanvas : FakeCanvas} />
   ) : (
     <p>Memeriksa sesi</p>
   );
@@ -90,6 +99,17 @@ export async function run() {
       }),
     );
     await delay(10);
+  }
+  const search = () => host.querySelector('[role="combobox"]');
+  const choices = () => [...host.querySelectorAll('[role="option"]')];
+  async function searchFor(value) {
+    search().focus();
+    await fill(search(), value);
+    await wait(() => search()?.getAttribute("aria-expanded") === "true", "Hasil pencarian belum dibuka");
+  }
+  async function key(name, extra = {}) {
+    search().dispatchEvent(new window.KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true, ...extra }));
+    await delay(20);
   }
   async function check(name, fn) {
     await fn();
@@ -154,6 +174,7 @@ export async function run() {
     root?.unmount();
     host?.remove();
     fixture = mapFixture();
+    options.setup?.(fixture);
     role = nextRole;
     mapError = !!options.mapError;
     malformed = !!options.malformed;
@@ -173,7 +194,7 @@ export async function run() {
     root.render(
       <MemoryRouter>
         <AuthProvider>
-          <Page />
+          <Page fullViewport={options.fullViewport} />
         </AuthProvider>
       </MemoryRouter>,
     );
@@ -494,6 +515,142 @@ export async function run() {
         assert.ok(button("Tampilkan Semua Titik").disabled);
       },
     );
+    await check("ketik odp menampilkan pilihan semua ODP termasuk tanpa GPS, tanpa fetch/write", async () => {
+      await mount();
+      const before = calls.length;
+      await searchFor("odp");
+      assert.equal(choices().length, 5);
+      assert.ok(choices().every(el => el.dataset.mapSearchKey.startsWith("odp-")));
+      assert.match(choices().find(el => el.dataset.mapSearchKey === "odp-4").textContent, /Belum ada koordinat valid/);
+      assert.equal(calls.length, before);
+      assert.equal(host.querySelector("[data-focus-key]").dataset.focusKey, "");
+      assert.ok(!host.querySelector("[data-selected-device]"));
+    });
+    await check("pilih hasil memfokuskan ID, zoom dan detail tanpa modal wajib atau write", async () => {
+      click(host.querySelector('[data-map-search-key="odp-1"]'));
+      await wait(() => host.querySelector('[data-selected-device="odp-1"]'), "Pilihan pencarian tidak terpasang");
+      assert.equal(search().value, fixture.odps[0].name);
+      assert.equal(search().getAttribute("aria-expanded"), "false");
+      assert.equal(host.querySelectorAll('[role="listbox"]').length, 0);
+      const canvas = host.querySelector("[data-focus-key]");
+      assert.equal(canvas.dataset.focusKey, "odp-1");
+      assert.equal(canvas.dataset.focusZoom, "18");
+      assert.equal(canvas.dataset.focusSearch, "true");
+      assert.equal(host.querySelectorAll("[role=dialog]").length, 0);
+      assert.equal(calls.filter(c => c.method !== "GET").length, 0);
+    });
+    await check("hasil tanpa GPS membuka dan memfokuskan sidebar, tidak membuat marker pengganti", async () => {
+      await searchFor("odp");
+      click(host.querySelector('[data-map-search-key="odp-4"]'));
+      await wait(() => host.querySelector('[data-selected-device="odp-4"]') === document.activeElement, "Detail tanpa GPS belum difokuskan");
+      assert.equal(host.querySelector("[data-canvas-points]").dataset.canvasPoints, "0");
+      assert.equal(host.querySelectorAll("[data-marker]").length, 0);
+      assert.ok(button("Fokus titik").disabled);
+      assert.ok(text().includes("Tiang depan sekolah"));
+      assert.equal(calls.filter(c => c.method !== "GET").length, 0);
+    });
+    await check("keyboard, IME dan ganti query tidak memilih ID hasil lama", async () => {
+      await searchFor("odp");
+      await key("ArrowDown");
+      assert.ok(document.getElementById(search().getAttribute("aria-activedescendant")));
+      search().dispatchEvent(new window.CompositionEvent("compositionstart", { bubbles: true }));
+      await key("Enter");
+      assert.ok(host.querySelector('[data-selected-device="odp-4"]'));
+      assert.equal(search().getAttribute("aria-expanded"), "true");
+      search().dispatchEvent(new window.CompositionEvent("compositionend", { bubbles: true }));
+      await fill(search(), "odp uji c");
+      assert.equal(search().getAttribute("aria-activedescendant"), null);
+      assert.equal(choices().length, 1);
+      await key("Enter");
+      await wait(() => host.querySelector('[data-selected-device="odp-3"]'), "Enter belum memilih hasil query terbaru");
+      assert.equal(search().value, "ODP-UJI-C");
+    });
+    await check("Escape/Tab/klik luar menutup hasil tanpa memilih; clear dan tanpa hasil tetap aman", async () => {
+      await searchFor("odp");
+      await key("Escape");
+      assert.equal(search().getAttribute("aria-expanded"), "false");
+      assert.equal(search().value, "odp");
+      await key("ArrowDown");
+      assert.equal(search().getAttribute("aria-expanded"), "true");
+      await key("Tab");
+      assert.equal(search().getAttribute("aria-expanded"), "false");
+      await searchFor("tidak-ada-xyz");
+      assert.equal(choices().length, 0);
+      assert.match(text(), /Tidak ada perangkat yang cocok/);
+      await key("Enter");
+      assert.equal(host.querySelector("[data-focus-key]").dataset.focusKey, "");
+      document.body.dispatchEvent(new window.Event("pointerdown", { bubbles: true }));
+      await wait(() => search().getAttribute("aria-expanded") === "false", "Klik luar belum menutup daftar");
+      click(host.querySelector('[aria-label="Bersihkan pencarian"]'));
+      await wait(() => search().value === "", "Pencarian belum dibersihkan");
+      assert.equal(host.querySelector("[data-canvas-points]").dataset.canvasPoints, "9");
+    });
+    await check("saran menghormati filter induk/jenis, dan nama HTML tetap teks aman", async () => {
+      await mount();
+      await fill(input("OLT induk inventaris"), "2");
+      await searchFor("odp");
+      assert.deepEqual(choices().map(el => el.dataset.mapSearchKey).sort(), ["odp-4", "odp-5"]);
+      await fill(input("Jenis perangkat"), "olt");
+      await searchFor("odp");
+      assert.equal(choices().length, 0);
+      click(button("Tampilkan Semua Titik"));
+      await searchFor("</name><script>");
+      assert.equal(choices().length, 1);
+      assert.ok(choices()[0].textContent.includes(fixture.odps[1].name));
+      assert.equal(host.querySelectorAll('.map-device-search script,.map-device-search img[src="x"]').length, 0);
+      click(choices()[0]);
+      await wait(() => host.querySelector('[data-selected-device="odp-2"]'), "Nama markup tidak memilih ID tepat");
+    });
+    await check("nama identik tetap dua pilihan berdasarkan ID dan konteksnya", async () => {
+      await mount("admin", { setup: data => {
+        data.odps.push({ ...data.odps[0], id: 99, odc_id: 2 });
+      } });
+      await searchFor("odp uji a");
+      assert.equal(choices().length, 2);
+      assert.match(choices()[0].textContent, /Rekaman ID 1/);
+      const second = host.querySelector('[data-map-search-key="odp-99"]');
+      assert.match(second.textContent, /ODC-UJI-B.*Rekaman ID 99/);
+      click(second);
+      await wait(() => host.querySelector('[data-selected-device="odp-99"]'), "Nama sama terpilih berdasarkan nama, bukan ID");
+      assert.equal(host.querySelector("[data-focus-key]").dataset.focusKey, "odp-99");
+    });
+    await check("nama perangkat yang sama dengan kode jenis lain tidak menyembunyikan hasil terpilih", async () => {
+      await mount("admin", { setup: data => { data.odps[0].name = "OLT"; } });
+      await searchFor("odp");
+      click(host.querySelector('[data-map-search-key="odp-1"]'));
+      await wait(() => host.querySelector('[data-selected-device="odp-1"]'), "Nama bebas menghilangkan pilihan");
+      await delay(30);
+      assert.equal(host.querySelector("[data-focus-key]").dataset.focusKey, "odp-1");
+      assert.ok(host.querySelector('[data-marker="odp-1"]'));
+    });
+    await check("daftar panjang hanya 20 opsi/halaman; tombol dan keyboard mencapai hasil terakhir", async () => {
+      await mount("admin", { setup: data => {
+        for (let i = 1; i <= 67; i++) data.odps.push({ ...data.odps[0], id: 100 + i, name: `ODP-DAFTAR-${String(i).padStart(3, "0")}` });
+      } });
+      const before = calls.length;
+      await searchFor("odp daftar");
+      assert.equal(choices().length, 20);
+      assert.equal(choices()[0].getAttribute("aria-setsize"), "67");
+      click(host.querySelector('[aria-label="Hasil pencarian berikutnya"]'));
+      await wait(() => choices()[0]?.dataset.mapSearchKey === "odp-121", "Halaman berikutnya belum tampil");
+      await key("End");
+      assert.equal(choices().length, 7);
+      assert.equal(document.getElementById(search().getAttribute("aria-activedescendant")).dataset.mapSearchKey, "odp-167");
+      await key("Home");
+      assert.equal(choices()[0].dataset.mapSearchKey, "odp-101");
+      await key("End");
+      await key("Enter");
+      await wait(() => host.querySelector('[data-selected-device="odp-167"]'), "Hasil akhir tidak terjangkau");
+      assert.equal(calls.length, before);
+      assert.equal(search().value, "ODP-DAFTAR-067");
+    });
+    await check("reload gagal membuang daftar saran, bukan memilih snapshot lama", async () => {
+      await searchFor("odp");
+      mapError = true;
+      click(button("Muat ulang peta"));
+      await wait(() => text().includes("Snapshot fixture gagal"), "Reload pencarian belum gagal");
+      assert.equal(host.querySelectorAll('[role="option"],[role="combobox"],[data-selected-device]').length, 0);
+    });
     await check(
       "profil pembaca dari /me mengalahkan cache admin dan tidak menampilkan tombol tulis",
       async () => {
@@ -507,6 +664,113 @@ export async function run() {
         assert.equal(calls.filter((c) => c.method === "PATCH").length, 0);
       },
     );
+    const fullSearch = () => host.querySelector('.network-map-fullpage-controls input[role="combobox"]');
+    const fullOptions = () => [...host.querySelectorAll('.network-map-fullpage-controls [data-map-search-key]')];
+    async function fullQuery(value) {
+      fullSearch().focus(); await fill(fullSearch(), value);
+      await wait(() => fullSearch().getAttribute("aria-expanded") === "true", "Saran layar penuh belum terbuka");
+    }
+    async function fullKey(name, extra = {}) {
+      fullSearch().dispatchEvent(new window.KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true, ...extra }));
+      await delay(25);
+    }
+    async function openFull() {
+      // .click() pada JSDOM tidak memberi fokus seperti interaksi browser nyata.
+      button("Peta layar penuh").focus();
+      click(button("Peta layar penuh"));
+      await wait(() => fullSearch() && document.body.style.overflow === "hidden", "Pencarian layar penuh belum siap");
+    }
+    await check("layar penuh: pencarian hanya ODC/ODP, query sinkron tanpa request/remount peta", async () => {
+      await mount("user", { fullViewport: true });
+      const before = calls.length, canvas = host.querySelector(".network-map-canvas");
+      await openFull(); await fullQuery("odp");
+      assert.equal(fullOptions().length, 5);
+      assert.ok(fullOptions().every(node => node.dataset.mapSearchKey.startsWith("odp-")));
+      assert.equal(search().value, "odp");
+      assert.notEqual(search().id, fullSearch().id);
+      assert.equal(host.querySelector(".network-map-canvas"), canvas);
+      assert.equal(calls.length, before);
+      await fullQuery("olt");
+      assert.equal(fullOptions().length, 0);
+      assert.ok(dialog().textContent.includes("Tidak ada ODC/ODP yang cocok"));
+    });
+    await check("layar penuh: pilih ODP/ODC langsung fokus pada peta, bukan sidebar di belakang dialog", async () => {
+      await fullQuery("odp");
+      click(host.querySelector('.network-map-fullpage-controls [data-map-search-key="odp-1"]'));
+      await wait(() => host.querySelector('[data-focus-key="odp-1"][data-focus-fullscreen="true"]') && document.activeElement === host.querySelector(".network-map-canvas"), "Pilihan penuh tidak fokus di kanvas");
+      assert.ok(host.querySelector('[data-map-fullpage="true"]'));
+      assert.equal(fullSearch().value, fixture.odps[0].name);
+      await fullQuery("odc");
+      click(host.querySelector('.network-map-fullpage-controls [data-map-search-key="odc-1"]'));
+      await wait(() => host.querySelector('[data-focus-key="odc-1"]') && document.activeElement === host.querySelector(".network-map-canvas"), "ODC tidak fokus di kanvas");
+      assert.ok(host.querySelector('[data-map-fullpage="true"]'));
+    });
+    await check("layar penuh: nama kembar/no GPS memakai ID tepat dan pesan di dalam dialog, tanpa titik palsu", async () => {
+      await mount("user", { fullViewport: true, setup: data => data.odps.push({ ...data.odps[0], id: 99, odc_id: 2, coordinate_mode: "none" }) });
+      await openFull(); const before = calls.length;
+      await fullQuery("odp uji a"); assert.equal(fullOptions().length, 2);
+      const duplicate = host.querySelector('.network-map-fullpage-controls [data-map-search-key="odp-99"]');
+      assert.match(duplicate.textContent, /Rekaman ID 99/); click(duplicate);
+      await wait(() => dialog()?.querySelector('[data-fullpage-missing="odp-99"]') === document.activeElement, "GPS kosong tidak fokus ke pesan dalam layar penuh");
+      assert.match(document.activeElement.textContent, /Belum ada koordinat valid.*Titik tidak dibuat/);
+      assert.equal(host.querySelector('[data-marker="odp-99"]'), null);
+      assert.equal(host.querySelector('[data-canvas-points]').dataset.canvasPoints, "1", "Nama kembar dengan GPS sah tetap boleh terlihat");
+      assert.ok(host.querySelector('[data-map-fullpage="true"]'));
+      assert.equal(calls.length, before);
+      assert.ok(!host.querySelector('[role="dialog"] [aria-label^="Atur koordinat"]'));
+    });
+    await check("membuka layar penuh sebelum frame pilihan tanpa GPS selesai tidak memfokuskan sidebar tersembunyi", async () => {
+      await mount("user", { fullViewport: true });
+      await searchFor("odp"); const before = calls.length;
+      click(host.querySelector('[data-map-search-key="odp-4"]'));
+      // Dua klik sebelum RAF: pilihan berasal dari kolom biasa, tetapi frame
+      // fokusnya baru berjalan setelah dialog layar penuh sudah aktif.
+      button("Peta layar penuh").focus(); click(button("Peta layar penuh"));
+      await wait(() => fullSearch() && dialog()?.querySelector('[data-fullpage-missing="odp-4"]') === document.activeElement, "Frame lama memfokuskan detail di belakang layar penuh");
+      assert.ok(document.activeElement.closest('[data-map-fullpage="true"]'));
+      assert.equal(host.querySelector('[data-focus-key="odp-4"]').dataset.focusFullscreen, "false");
+      assert.equal(calls.length, before);
+    });
+    await check("layar penuh: Escape menutup saran dulu, berikutnya keluar dengan query dan scroll dipulihkan", async () => {
+      await fullQuery("odp"); const canvas = host.querySelector(".network-map-canvas");
+      await fullKey("Escape");
+      assert.ok(host.querySelector('[data-map-fullpage="true"]'));
+      assert.equal(fullSearch().getAttribute("aria-expanded"), "false");
+      await fullKey("Escape");
+      await wait(() => !fullSearch() && document.body.style.overflow !== "hidden", "Escape kedua belum keluar");
+      assert.equal(search().value, "odp");
+      assert.equal(host.querySelector(".network-map-canvas"), canvas);
+      assert.ok(document.activeElement === button("Peta layar penuh"));
+    });
+    await check("layar penuh: filter sumber/jenis tetap dihormati, reset tersedia tanpa keluar", async () => {
+      await mount("user", { fullViewport: true });
+      await fill(input("OLT induk inventaris"), "2"); await openFull(); await fullQuery("odp");
+      assert.deepEqual(fullOptions().map(node => node.dataset.mapSearchKey).sort(), ["odp-4", "odp-5"]);
+      click(button("Keluar layar penuh")); await wait(() => !fullSearch(), "Belum keluar");
+      await fill(input("Jenis perangkat"), "olt"); await openFull(); await fullQuery("odp");
+      assert.equal(fullOptions().length, 0);
+      click(dialog().querySelector('[aria-label="Reset filter peta"]'));
+      await wait(() => fullSearch().value === "", "Reset filter belum membersihkan query");
+      await fullQuery("odp"); assert.equal(fullOptions().length, 5);
+      assert.ok(host.querySelector('[data-map-fullpage="true"]'));
+    });
+    await check("layar penuh: 20 opsi/halaman, IME dan End/Enter tetap tanpa request atau hak tulis baru", async () => {
+      await mount("user", { fullViewport: true, setup: data => {
+        for (let i = 1; i <= 67; i++) data.odps.push({ ...data.odps[0], id: 100 + i, name: `ODP-DAFTAR-${String(i).padStart(3, "0")}` });
+      } });
+      await openFull(); const before = calls.length;
+      await fullQuery("odp daftar"); assert.equal(fullOptions().length, 20);
+      fullSearch().dispatchEvent(new window.CompositionEvent("compositionstart", { bubbles: true }));
+      await fullKey("Enter", { isComposing: true });
+      assert.equal(host.querySelector('[data-focus-key]').dataset.focusKey, "");
+      fullSearch().dispatchEvent(new window.CompositionEvent("compositionend", { bubbles: true }));
+      await fullKey("End"); assert.equal(fullOptions().length, 7);
+      await fullKey("Enter");
+      await wait(() => host.querySelector('[data-focus-key="odp-167"]') && document.activeElement === host.querySelector(".network-map-canvas"), "End/Enter tidak membuka ID akhir dalam peta");
+      assert.ok(host.querySelector('[data-map-fullpage="true"]'));
+      assert.equal(calls.length, before);
+      assert.ok(calls.every(call => call.method === "GET"));
+    });
     await check(
       "layar penuh mempertahankan node peta, mengunci scroll/fokus, Escape memulihkan",
       async () => {

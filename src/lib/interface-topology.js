@@ -32,7 +32,9 @@ export function buildInterfaceTopology({ groups = [], unconnectedOdps = [], unco
     if (node.kind === "splitter") sub = `${node.ratio} · ${node.idlePorts} output kosong`;
     if (node.kind === "odc") sub = node.core == null ? "Core masuk belum diisi" : `Core ${node.core} · ${colorForCoreInCable(node.core, coresPerTube(node.cableType)).name}`;
     if (node.kind === "odp") sub = node.location || node.odcName || "Lokasi belum diisi";
-    const extra = { sourceLabel, sourcePort: group.port };
+    const extra = { sourceLabel, sourcePort: group.port,
+      ...(["odc", "odp"].includes(node.kind) ? { deviceKey: `${node.kind}-${node.odcId ?? node.odpId}` } : {}),
+    };
     if (node.kind === "odp") {
       extra.coreIn = feed?.core == null ? [] : [{ core: feed.core, odcId: feed.odcId, odcName: feed.odcName, port: node.port ?? null,
         hex: feedColor(feed), colorName: colorForCoreInCable(feed.core, coresPerTube(feed.cableType)).name }];
@@ -59,17 +61,17 @@ export function buildInterfaceTopology({ groups = [], unconnectedOdps = [], unco
     if (!edges.some((e) => e.from === oltId && e.to === portId)) edge(oltId, portId, group.port ? "feeder" : "core-empty", group.port ? "interface" : "perlu mapping");
     const feed = { core: group.core, cableType: group.odc.cable_type, odcId: group.odc.id, odcName: group.odc.name };
     const sub = group.core == null ? "Core masuk belum diisi" : `Core ${group.core} · ${colorForCoreInCable(group.core, coresPerTube(group.odc.cable_type)).name}`;
-    const cabinet = add(`route-${group.id}/odc-${group.odc.id}`, "odc", group.odc.name, sub, { sourceLabel, sourcePort: group.port });
+    const cabinet = add(`route-${group.id}/odc-${group.odc.id}`, "odc", group.odc.name, sub, { sourceLabel, sourcePort: group.port, deviceKey: `odc-${group.odc.id}` });
     edge(portId, cabinet, group.port ? "feeder" : "core-empty", group.core == null ? "core ?" : `core ${group.core}`, feedColor(feed));
     group.trees.forEach((tree, i) => append(tree.root, cabinet, `route-${group.id}/tree-${i}`, feed, group, "feed", group.core == null ? "core belum diisi" : `core ${group.core}`));
     group.directLinks.forEach((link, i) => append(link.node, cabinet, `route-${group.id}/direct-${i}`, feed, group, "core", `C${link.odcCore}→C${link.odpCore}`));
   }
   // Perangkat tanpa sambungan bukan anak dari sembarang interface.
-  const disconnected = (odc) => add(`disconnected-odc-${odc.id}`, "odc", odc.name, "Belum ada jalur terpetakan");
+  const disconnected = (odc) => add(`disconnected-odc-${odc.id}`, "odc", odc.name, "Belum ada jalur terpetakan", { deviceKey: `odc-${odc.id}` });
   unconnectedOdcs.forEach(disconnected);
   for (const odp of unconnectedOdps) {
     const odc = odcs.find((d) => Number(d.id) === Number(odp.odc_id));
-    const id = add(`disconnected-odp-${odp.id}`, "odp", odp.name, "Interface asal belum diketahui");
+    const id = add(`disconnected-odp-${odp.id}`, "odp", odp.name, "Interface asal belum diketahui", { deviceKey: `odp-${odp.id}` });
     if (odc) edge(disconnected(odc), id, "core-empty", "induk ODC · belum dipetakan");
   }
   return layoutTopology(nodes, edges, { olts: new Set(groups.map((g) => g.olt?.id)).size, odcs: odcs.length, odps: new Set(groups.flatMap((g) => [...g.odpIds])).size });

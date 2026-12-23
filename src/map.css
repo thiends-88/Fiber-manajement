@@ -319,7 +319,8 @@
   color: var(--color-mut);
   font-size: 11px;
 }
-.network-map-fullpage .network-map-fullpage-toggle {
+.network-map-fullpage .network-map-fullpage-toggle,
+.network-map-fullpage .network-map-toolbar {
   flex-shrink: 0;
 }
 .network-map-fullpage .network-map-stage {
@@ -337,4 +338,54 @@
   font-size: 10px;
   line-height: 1.4;
   overflow-wrap: anywhere;
+}
+
+/* Pencarian layar penuh tetap di luar pane Leaflet, tanpa remount peta. */
+.network-map-fullpage-controls {
+  position: relative;
+  z-index: 1200;
+  flex-shrink: 0;
+  padding: 8px max(12px, env(safe-area-inset-right)) 8px
+    max(12px, env(safe-area-inset-left));
+  border-bottom: 1px solid var(--color-line);
+  background: var(--color-panel);
+}
+.network-map-search-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 560px;
+}
+.network-map-search-row .map-device-search {
+  flex: 1;
+}
+.network-map-search-reset {
+  flex-shrink: 0;
+  min-width: 40px;
+  min-height: 40px;
+  justify-content: center;
+}
+.network-map-search-help {
+  margin: 5px 0 0;
+  color: var(--color-mut);
+  font-size: 10px;
+  line-height: 1.4;
+}
+.network-map-fullpage-controls .device-search-options {
+  max-height: min(300px, max(72px, calc(100dvh - 280px)));
+}
+.network-map-search-missing {
+  margin-top: 8px;
+  max-width: 680px;
+  max-height: min(150px, 25dvh);
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 8px 10px;
+  border: 1px solid #d9770644;
+  border-radius: 8px;
+  color: var(--color-ink);
+  background: var(--color-panel2);
+  overflow-wrap: anywhere;
+  font-size: 11px;
+  line-height: 1.5;
 }

@@ -2,14 +2,16 @@ import CoordinateFields from "../components/CoordinateFields.jsx";
 import { coordinateForm } from "../lib/coordinates.js";
 import { useDeviceEditorNavigation } from "../lib/use-device-editor-navigation.js";
 import DeviceEditorHeader from "../components/DeviceEditorHeader.jsx";
-import { useCallback, useEffect, useRef, useState } from "react";
+import DeviceSearch from "../components/DeviceSearch.jsx";
+import { buildDeviceSearchItems, filterDeviceSearchItems, normalizeDeviceSearch } from "../lib/device-search.js";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { interfaceLabel } from "../lib/interfaces.js";
 import FeederInterfaceManager from "../components/FeederInterfaceManager.jsx";
 import { Boxes, Pencil, Plus, Trash2 } from "lucide-react";
 import { api } from "../lib/api.js";
 import { useAuth } from "../lib/auth.jsx";
-import { Badge, Card, Empty, Field, Modal, PageHeader, SearchBox, Toast, matchesQuery, useToast } from "../components/ui.jsx";
+import { Badge, Card, Empty, Field, Modal, PageHeader, Toast, useToast } from "../components/ui.jsx";
 import CoreManager from "../components/CoreManager.jsx";
 import SplitterManager from "../components/SplitterManager.jsx";
 import { CABLE_TYPES, getCableInfo } from "../lib/fiber.js";
@@ -100,9 +102,19 @@ export default function Odcs() {
     setModal({ mode: "edit", odc: selected });
     setParams({ odc: String(selected.id) }, { replace: true });
   }, [params, selected, feederPorts, canWrite, setParams]);
-  const shownOdcs = odcs.filter((d) =>
-    matchesQuery(query, d.name, d.olt_name, d.location, getCableInfo(d.cable_type)?.label ?? d.cable_type, ...feederPorts.filter((f) => f.odc_id === d.id).map(interfaceLabel)),
-  );
+  const searchItems = useMemo(() => buildDeviceSearchItems({ odcs, olts }).map(item => ({
+    ...item,
+    searchText: `${item.searchText} ${normalizeDeviceSearch(feederPorts.filter(f => f.odc_id === item.id).map(interfaceLabel).join(" "))}`,
+  })), [odcs, olts, feederPorts]);
+  const searchResults = useMemo(() => filterDeviceSearchItems(searchItems, query), [searchItems, query]);
+  const shownOdcs = searchResults.map(item => item.record);
+  function chooseSearchResult(key) {
+    const item = searchResults.find(result => result.key === key);
+    if (!item || modal || saving) return;
+    // Jangan menyembunyikan pilihan bernama sama dengan kode jenis lain.
+    if (filterDeviceSearchItems(searchItems, item.name).some(result => result.key === key)) setQuery(item.name);
+    navigation.open(item.id);
+  }
   const feederOf = (odcId) => feederPorts.filter((f) => f.odc_id === odcId);
   const feederLabel = interfaceLabel;
   const portsForOlt = ports.filter((p) => p.olt_id === Number(form.olt_id));
@@ -141,9 +153,13 @@ export default function Odcs() {
       </PageHeader>
 
       <div ref={navigation.listRef} role="region" aria-label="Daftar ODC" tabIndex={-1} className="mb-3 flex scroll-mt-16 flex-wrap items-center gap-3 focus:outline-none">
-        <SearchBox
+        <DeviceSearch
           value={query}
-          onChange={setQuery}
+          items={searchResults}
+          disabled={!!modal || saving}
+          onSelect={chooseSearchResult}
+          heading="Pilih perangkat untuk langsung ke area input"
+          onChange={value => { navigation.cancelPending(); setQuery(value); }}
           placeholder="Cari ODC (nama, OLT, lokasi, kabel)…"
           className="w-full sm:max-w-xs"
         />

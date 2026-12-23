@@ -1,3 +1,4 @@
+import { useEffect, useRef } from "react";
 import { Link } from "react-router-dom";
 import { AlertTriangle, ChevronDown, Route } from "lucide-react";
 import { Badge, Card, Empty } from "./ui.jsx";
@@ -6,9 +7,14 @@ import InterfaceBadge from "./InterfaceBadge.jsx";
 import { interfaceLabel, interfaceLink } from "../lib/interfaces.js";
 import { PORT_STATUS } from "../lib/fiber.js";
 
-export default function InterfaceReport({ items, summary, unconnectedCount = 0 }) {
+export default function InterfaceReport({ items, summary, unconnectedCount = 0, expandAll = false, selectionRevision = null }) {
+  const hostRef = useRef(null);
+  useEffect(() => {
+    // Tetap boleh dilipat manual; pemilihan ulang harus memperlihatkan hasil lagi.
+    if (expandAll) hostRef.current?.querySelectorAll("details[data-report-group]").forEach(node => { node.open = true; });
+  }, [expandAll, selectionRevision]);
   return (
-    <div className="space-y-4">
+    <div ref={hostRef} className="space-y-4">
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4" aria-label="Ringkasan laporan interface">
         {[
           ["interfaces", "Interface", summary.interfaces], ["odcs", "ODC unik", summary.odcs],
@@ -28,7 +34,7 @@ export default function InterfaceReport({ items, summary, unconnectedCount = 0 }
 
       {items.length === 0 && <Card><Empty text="Tidak ada hasil sesuai filter. Ubah OLT/interface atau bersihkan pencarian. Port perlu dicatat di Manajemen OLT; sumber jalur dicatat di Mapping Core." /></Card>}
       {items.map((item) => (
-        <details className="card group overflow-hidden" key={item.key} open={items.length === 1 ? true : undefined} data-report-group={item.key}>
+        <details className="card group overflow-hidden" key={item.key} open={expandAll || items.length === 1 ? true : undefined} data-report-group={item.key}>
           <summary className="flex cursor-pointer list-none flex-wrap items-center gap-3 p-4 hover:bg-panel2 focus-visible:outline-2 focus-visible:outline-acc" aria-label={`Rincian ${item.olt?.name || item.port?.olt_name || "OLT"} / ${item.unmapped ? `belum dipetakan ${item.groups[0].odc.name}` : interfaceLabel(item.port)}`}>
             <ChevronDown size={17} className="shrink-0 text-mut transition-transform group-open:rotate-180" />
             <div className="min-w-0 flex-1 basis-60">

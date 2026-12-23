@@ -12,12 +12,25 @@ export function useDeviceEditorNavigation({ selectedId, onSelect, blocked = fals
   const coreRef = useRef(null);
   const splitterRef = useRef(null);
   const handled = useRef(null);
+  const requested = useRef(null);
   const frame = useRef(null);
 
   const cancel = useCallback(() => {
     if (frame.current !== null) window.cancelAnimationFrame(frame.current);
     frame.current = null;
   }, []);
+
+  const markHandled = useCallback((id) => {
+    handled.current = id;
+    if (requested.current === id) requested.current = null;
+  }, []);
+  const cancelPending = useCallback(() => {
+    // Router dapat baru memasang selectedId setelah input berikutnya diketik.
+    // Batalkan juga ID yang diminta, bukan hanya RAF yang sudah sempat dibuat.
+    handled.current = requested.current ?? selectedId;
+    requested.current = null;
+    cancel();
+  }, [cancel, selectedId]);
 
   const jump = useCallback((ref, done) => {
     cancel();
@@ -34,25 +47,26 @@ export function useDeviceEditorNavigation({ selectedId, onSelect, blocked = fals
 
   useEffect(() => {
     cancel();
-    if (!selectedId) handled.current = null;
-    else if (blocked) handled.current = selectedId;
+    if (!selectedId) { handled.current = null; requested.current = null; }
+    else if (blocked) markHandled(selectedId);
     else if (handled.current !== selectedId) {
       // Tandai sesudah frame berhasil agar mount ulang effect StrictMode tetap
       // melakukan satu navigasi; refresh data ID sama tidak mengulang scroll.
-      jump(editorRef, () => { handled.current = selectedId; });
+      jump(editorRef, () => markHandled(selectedId));
     }
     return cancel;
-  }, [selectedId, blocked, jump, cancel]);
+  }, [selectedId, blocked, jump, cancel, markHandled]);
 
   const open = useCallback((id) => {
     if (blocked || document.querySelector('[role="dialog"][aria-modal="true"]')) return;
-    if (id === selectedId) jump(editorRef, () => { handled.current = id; });
+    requested.current = id;
+    if (id === selectedId) jump(editorRef, () => markHandled(id));
     else onSelect(id);
-  }, [selectedId, onSelect, blocked, jump]);
+  }, [selectedId, onSelect, blocked, jump, markHandled]);
 
   const back = useCallback(() => {
     if (!blocked) jump(rowRef.current ? rowRef : listRef);
   }, [blocked, jump]);
 
-  return { editorRef, listRef, rowRef, firstRef, coreRef, splitterRef, open, back, jump };
+  return { editorRef, listRef, rowRef, firstRef, coreRef, splitterRef, open, back, jump, cancelPending };
 }

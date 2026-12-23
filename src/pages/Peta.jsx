@@ -10,7 +10,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { Link } from "react-router-dom";
-import { Download, LocateFixed, MapPin, Pencil, RefreshCw } from "lucide-react";
+import { Download, LocateFixed, MapPin, Pencil, RefreshCw, RotateCcw } from "lucide-react";
 import { api, getSessionVersion } from "../lib/api.js";
 import { useAuth } from "../lib/auth.jsx";
 import { coordinateForm, coordinateText } from "../lib/coordinates.js";
@@ -21,6 +21,7 @@ import {
   MAP_NOTICE,
 } from "../lib/network-map.js";
 import CoordinateFields from "../components/CoordinateFields.jsx";
+import MapDeviceSearch from "../components/MapDeviceSearch.jsx";
 import { validateMapSnapshot } from "../lib/map-snapshot.js";
 import CableRoutesPanel, {
   ImportedRouteDetail,
@@ -31,7 +32,6 @@ import {
   Field,
   Modal,
   PageHeader,
-  SearchBox,
   Toast,
   useToast,
 } from "../components/ui.jsx";
@@ -149,7 +149,7 @@ function DeviceList({ nodes, name, onSelect, onShowDetail, onEdit, canWrite }) {
     </>
   );
 }
-function Detail({ node, model, onEdit, onSelect, onShowDetail, canWrite }) {
+function Detail({ node, model, onEdit, onSelect, onShowDetail, canWrite, sectionRef }) {
   if (!node)
     return (
       <Card>
@@ -166,6 +166,9 @@ function Detail({ node, model, onEdit, onSelect, onShowDetail, canWrite }) {
   );
   return (
     <section
+      ref={sectionRef}
+      tabIndex={-1}
+      className="scroll-mt-16 min-w-0"
       data-selected-device={node.key}
       aria-label="Detail perangkat terpilih"
     >
@@ -321,7 +324,7 @@ export default function Peta({ MapCanvasComponent = Canvas }) {
     [exporting, setExporting] = useState(false);
   const [toastState, setToastState] = useState(null),
     toast = useToast(setToastState);
-  const mapSection = useRef(null);
+  const mapSection = useRef(null), detailSection = useRef(null), fullPageMissing = useRef(null);
   const mounted = useRef(true),
     generation = useRef(0),
     saveBusy = useRef(false),
@@ -379,16 +382,40 @@ export default function Peta({ MapCanvasComponent = Canvas }) {
       setDetailKey(null);
     }
   }, [view, selected, data, loading]);
-  const select = useCallback((key, reveal = false) => {
+  const select = useCallback((key, reveal = false, options = {}) => {
     setSelectedRouteId(null);
     setSelected(key);
-    setFocus({ key, revision: Date.now() });
+    setFocus({ key, revision: Date.now(), ...options });
     if (reveal)
       mapSection.current?.scrollIntoView?.({
         block: "start",
         behavior: "auto",
       });
   }, []);
+  useEffect(() => {
+    if (!focus?.fromSearch) return;
+    const node = model.byKey.get(focus.key);
+    if (!node) return;
+    const frame = requestAnimationFrame(() => {
+      // Periksa mode saat frame berjalan, juga jika layar penuh baru dibuka
+      // setelah memilih dari kolom biasa. Fokus tidak boleh bocor ke sidebar.
+      const shell = mapSection.current?.querySelector('[data-map-fullpage="true"]');
+      if (shell) {
+        const target = node.coordinates.status === "valid" ? shell.querySelector(".network-map-canvas") : fullPageMissing.current;
+        target?.focus?.({ preventScroll: true });
+        return;
+      }
+      if (focus.fromFullscreenSearch) return; // Mode sudah ditutup sebelum frame.
+      const section = node.coordinates.status === "valid" ? mapSection.current : detailSection.current;
+      section?.scrollIntoView?.({ block: "start", behavior: "auto" });
+      // Ponsel menutup keyboard; pembaca layar langsung berada di hasil pilihan.
+      const target = node.coordinates.status === "valid"
+        ? section?.querySelector(".network-map-canvas") || section
+        : section;
+      target?.focus?.({ preventScroll: true });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [focus, model]);
   function showDetail(key) {
     if (edit || saveBusy.current) return;
     if (model.byKey.get(key)?.kind === "odp") {
@@ -497,6 +524,50 @@ export default function Peta({ MapCanvasComponent = Canvas }) {
     }
   }
   const controlsBusy = loading || saving || exporting || cable.mutating;
+  function changeSearchQuery(query) {
+    // Ketikan baru membatalkan fokus pilihan lama yang masih menunggu frame.
+    setFocus(current => current?.fromSearch ? null : current);
+    setFilters(current => ({ ...current, query }));
+  }
+  function resetMapFilters() {
+    setFilters(EMPTY_FILTERS); setSelected(null); setFocus(null);
+    setFitRevision(value => value + 1);
+  }
+  function selectSearchResult(key, fromFullscreenSearch = false) {
+    // Pilihan berdasarkan ID pada snapshot/filter saat ini, bukan pencocokan nama.
+    const node = view.nodes.find(item => item.key === key);
+    if (controlsBusy || !node || (fromFullscreenSearch && node.kind !== "odc" && node.kind !== "odp")) return;
+    // Nama bebas bisa sama dengan kode jenis lain (mis. ODP bernama "OLT").
+    // Jangan sampai pengisian nama otomatis justru menyembunyikan ID terpilih.
+    const namedView = filterNetworkMap(model, { ...filters, query: node.name });
+    if (namedView.nodes.some(item => item.key === key))
+      setFilters(current => ({ ...current, query: node.name }));
+    setDetailKey(null);
+    select(key, false, { fromSearch: true, fromFullscreenSearch, zoom: 18 });
+  }
+  const fullPageNodes = useMemo(
+    () => view.nodes.filter(node => node.kind === "odc" || node.kind === "odp"),
+    [view.nodes],
+  );
+  const missingSelection = model.byKey.get(selected);
+  const fullPageControls = <>
+    <div className="network-map-search-row">
+      <MapDeviceSearch fullPage value={filters.query} nodes={fullPageNodes} disabled={controlsBusy}
+        onChange={changeSearchQuery} onSelect={key => selectSearchResult(key, true)} />
+      {hasFilters && <button type="button" className="btn network-map-search-reset" disabled={controlsBusy}
+        aria-label="Reset filter peta" title="Tampilkan semua titik dan bersihkan filter peta" onClick={resetMapFilters}><RotateCcw size={16} aria-hidden="true" /></button>}
+    </div>
+    <p className="network-map-search-help">ODC/ODP · mengikuti filter peta{hasFilters ? " · reset di kanan" : ""}</p>
+    {missingSelection && missingSelection.coordinates.status !== "valid" && <div ref={fullPageMissing}
+      className="network-map-search-missing" role="status" tabIndex={-1} data-fullpage-missing={missingSelection.key}>
+      <strong>{missingSelection.name}</strong>
+      <span className="block text-mut">{MAP_TYPES[missingSelection.kind].label}
+        {missingSelection.kind === "odp" && missingSelection.odcName ? ` · ODC induk: ${missingSelection.odcName}` : ""}
+        {missingSelection.kind === "odc" && missingSelection.oltName ? ` · OLT induk: ${missingSelection.oltName}` : ""}
+      </span>
+      Belum ada koordinat valid. Titik tidak dibuat. Rincian inventaris tetap tersedia setelah keluar layar penuh.
+    </div>}
+  </>;
   const routesReady = !cable.loading && !cable.error && !!cable.imports;
   const canFullExport = full.points.length > 0 || cable.totalRoutes > 0;
   const filteredRouteCount = cable.visibleImports.reduce(
@@ -515,12 +586,7 @@ export default function Peta({ MapCanvasComponent = Canvas }) {
         <button
           className="btn text-xs"
           disabled={controlsBusy || !data}
-          onClick={() => {
-            setFilters(EMPTY_FILTERS);
-            setSelected(null);
-            setFocus(null);
-            setFitRevision((v) => v + 1);
-          }}
+          onClick={resetMapFilters}
         >
           <LocateFixed size={14} /> Tampilkan Semua Titik
         </button>
@@ -626,10 +692,12 @@ export default function Peta({ MapCanvasComponent = Canvas }) {
                   </select>
                 </Field>
                 <div className="self-end">
-                  <SearchBox
+                  <MapDeviceSearch
                     value={filters.query}
-                    onChange={(query) => setFilters({ ...filters, query })}
-                    placeholder="Cari nama, lokasi, atau induk…"
+                    nodes={view.nodes}
+                    disabled={controlsBusy}
+                    onChange={changeSearchQuery}
+                    onSelect={selectSearchResult}
                   />
                 </div>
               </div>
@@ -668,6 +736,7 @@ export default function Peta({ MapCanvasComponent = Canvas }) {
           />
           <div
             ref={mapSection}
+            tabIndex={-1}
             className="grid scroll-mt-16 items-start gap-4 xl:grid-cols-[minmax(0,1fr)_300px]"
           >
             <div className="min-w-0 space-y-3">
@@ -701,6 +770,7 @@ export default function Peta({ MapCanvasComponent = Canvas }) {
                     onSelect={select}
                     onShowDetail={showDetail}
                     onOdpPopupChange={onOdpPopupChange}
+                    fullPageControls={fullPageControls}
                   />
                 </Suspense>
               </MapBoundary>
@@ -736,6 +806,7 @@ export default function Peta({ MapCanvasComponent = Canvas }) {
               />
             ) : (
               <Detail
+                sectionRef={detailSection}
                 node={model.byKey.get(selected)}
                 model={model}
                 canWrite={canWrite}

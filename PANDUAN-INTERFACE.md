@@ -147,6 +147,49 @@ ODC yang sama dapat muncul beberapa kali di diagram: setiap kotak mewakili
 core/jalur masuk yang berbeda. Ini disengaja agar garis port A tidak tersambung
 secara visual ke ODP milik port B.
 
+### Pencarian ODC/ODP di menu terkait
+
+Cukup ketik **`odp`** atau **`odc`** untuk menampilkan perangkat yang benar-benar
+tercatat, termasuk yang namanya tidak diawali kode itu. Nama, lokasi dan induk
+inventaris juga dapat dicari; huruf besar/kecil, spasi, `-` dan `_` dinormalisasi
+untuk pencarian saja, bukan mengganti nama yang disimpan.
+
+| Kolom pencarian | Setelah memilih satu saran |
+| --- | --- |
+| Manajemen ODC / ODP | Langsung ke area input perangkat itu dengan identitas/induk terlihat. Peran pembaca tetap mode baca. |
+| Alur Core | Hanya kelompok jalur yang memuat **ID** perangkat; jalur hulu dan seluruh cabang kelompok tetap terbaca. Tersedia tautan **Buka input ODC/ODP**. |
+| Diagram | Jalur yang sama, langsung menyorot perangkat dan membuka rincian alur. Salinan perangkat pada beberapa jalur tetap terpisah. |
+| Laporan → Per Interface | Interface yang memuat ID perangkat, beserta seluruh jalurnya; rincian langsung terbuka, CSV/PDF memakai hasil yang sama. |
+| Laporan → Alur Core ODC | Baris ODC sumber/tujuan atau ODP tujuan yang sesuai ID terpilih. |
+| Laporan → Power ODP | ID ODP terpilih, atau ODP dengan **ODC induk inventaris** terpilih. Bukan penetapan sumber fisik. |
+
+Saran **tidak membatalkan filter OLT/interface/ODC yang sedang aktif**. Pada Alur
+Core dan Per Interface, asal harus dibuktikan sambungan tersimpan; nama sama,
+induk inventaris, lokasi/GPS dan warna bukan pengganti bukti jalur. Perangkat
+belum tersambung tetap dapat ditemukan pada inventaris dan Alur Core tanpa
+filter interface, tetapi tidak ditempelkan pada interface fiktif. GPS tidak
+menjadi syarat pencarian di menu-menu ini.
+
+- Klik/sentuh hasil, atau gunakan **↑ / ↓ + Enter**. **Home/End** menuju saran
+  pertama/terakhir saat terbuka. Daftar dibatasi **20 saran per halaman** dengan
+  tombol sebelumnya/berikutnya; bukan hanya 20 perangkat yang dapat dicari.
+- Nama sama tidak digabung. Jenis, induk dan lokasi membantu membedakan;
+  **Rekaman ID** muncul pada saran bernama sama. Pilihan tidak bergantung urutan
+  nama dan tidak mengubah label inventaris menjadi `ODP #…`.
+- **Esc**, **Tab**, atau klik di luar menutup saran tanpa memilih. **×**
+  membersihkan pencarian. Mengetik lagi mengakhiri pilihan ID sebelumnya dan
+  kembali ke filter teks menu; pencarian core/warna/splitter/interface/lokasi
+  tetap bisa dipakai **tanpa memilih saran**. Pesan tidak ada saran perangkat
+  bukan berarti tidak ada jalur teks yang cocok di bawahnya.
+- Data dicari lokal dari snapshot yang sudah dimuat: **tidak ada request API
+  per ketikan, polling, penyimpanan, atau relasi baru**. Pemilihan inventaris
+  dapat membaca panel core/interface/splitter seperti klik baris lama.
+  Gunakan Muat ulang bila tersedia atau buka ulang halaman setelah perubahan
+  dari sesi lain; jangan menganggapnya monitoring langsung.
+- **Hanya kolom pencarian yang diperluas.** Dropdown native **Pilih ODC/ODP**
+  pada Mapping/form serta pencarian OLT/segmen tetap seperti sebelumnya.
+  Perilaku peta tetap tersendiri: pilih → titik/popup, atau detail tanpa GPS.
+
 ### Batas penelusuran di dalam ODP
 
 Tujuan utama penelusuran adalah sampai perangkat ODP. Daftar splitter di dalam
@@ -234,6 +277,8 @@ npm run test:interfaces       # penamaan, pemisahan sumber, API, restart & migra
 npm run test:interfaces:ui    # UI interface/laporan + ekspor, API SQLite sementara
 npm run test:laporan          # isolasi sumber, statistik, CSV aman, PDF dibaca ulang
 npm run test:dashboard        # hitungan per OLT/card, status/mapping, port bawaan, UI/refresh
+npm run test:search           # logika + UI autocomplete lintas menu; termasuk CSV/PDF
+# Opsional, Chromium lokal: CHROMIUM_EXECUTABLE=/path/chromium npm run test:search:browser
 npm run test:render           # smoke test fixture demo; server berdata demo harus aktif
 ```
 

@@ -3,7 +3,7 @@ import { Boxes, Download, ExternalLink, Eye, FileText, Network, RefreshCw, Table
 import { jsPDF } from "jspdf";
 import autoTable from "jspdf-autotable";
 import { api } from "../lib/api.js";
-import { Badge, Card, Empty, Field, PageHeader, SearchBox, Toast, matchesQuery, useToast } from "../components/ui.jsx";
+import { Badge, Card, Empty, Field, PageHeader, Toast, useToast } from "../components/ui.jsx";
 import { STATUS, colorForCoreInCable, coresPerTube, getCableInfo, tubeForCoreInCable } from "../lib/fiber.js";
 import { buildCoreRoutes, daftarRuteOdp } from "../lib/jalur-core.js";
 import { CoreChip } from "../components/JalurCore.jsx";
@@ -11,6 +11,9 @@ import InterfaceReport from "../components/InterfaceReport.jsx";
 import { loadNetworkData } from "../lib/network-data.js";
 import { interfaceLabel } from "../lib/interfaces.js";
 import { buildInterfaceReport, filterInterfaceReport, interfaceReportExport, summarizeInterfaceReport } from "../lib/interface-report.js";
+import DeviceSearch from "../components/DeviceSearch.jsx";
+import { buildDeviceSearchItems, deviceSearchKind, filterDeviceSearchItems, matchesDeviceText, searchDeviceKeys } from "../lib/device-search.js";
+import { useDeviceSearchFocus } from "../lib/use-device-search-focus.js";
 import { createInterfaceReportPdf, pdfReportText } from "../lib/interface-report-pdf.js";
 import { downloadCsv, reportDate } from "../lib/report-csv.js";
 
@@ -114,6 +117,8 @@ export default function Laporan() {
   const [filterOlt, setFilterOlt] = useState("all");
   const [filterInterface, setFilterInterface] = useState("all");
   const [interfaceQuery, setInterfaceQuery] = useState("");
+  const [interfacePick, setInterfacePick] = useState(null), [detailPick, setDetailPick] = useState(null);
+  const resultsRef = useRef(null);
 
   const [filterOdc, setFilterOdc] = useState("all");
   const [q, setQ] = useState("");
@@ -125,7 +130,7 @@ export default function Laporan() {
 
   const load = useCallback(async () => {
     const id = ++requestId.current;
-    setLoading(true); setError("");
+    setLoading(true); setError(""); setInterfacePick(null); setDetailPick(null);
     try {
       const [data, counts] = await Promise.all([loadNetworkData(), api("/api/laporan")]);
       if (id !== requestId.current) return;
@@ -145,10 +150,18 @@ export default function Laporan() {
     return () => { window.removeEventListener("keydown", close); setTimeout(() => URL.revokeObjectURL(pdfUrl), 1000); };
   }, [pdfUrl]);
 
+  const deviceItems = useMemo(() => buildDeviceSearchItems(network || EMPTY_NETWORK), [network]);
   const interfaceReport = useMemo(() => buildInterfaceReport(network || EMPTY_NETWORK), [network]);
-  const interfaceItems = useMemo(() => filterInterfaceReport(interfaceReport.items, {
-    oltId: filterOlt, portId: filterInterface, query: interfaceQuery,
-  }), [interfaceReport, filterOlt, filterInterface, interfaceQuery]);
+  const scopedInterfaces = useMemo(() => filterInterfaceReport(interfaceReport.items, { oltId: filterOlt, portId: filterInterface }), [interfaceReport, filterOlt, filterInterface]);
+  const interfaceSearchItems = useMemo(() => {
+    const keys = searchDeviceKeys(scopedInterfaces);
+    return deviceItems.filter(item => keys.has(item.key));
+  }, [deviceItems, scopedInterfaces]);
+  const interfaceDevice = !loading && !error ? interfaceSearchItems.find(item => item.key === interfacePick?.key) : null;
+  const interfaceResults = useMemo(() => filterDeviceSearchItems(interfaceSearchItems, interfaceQuery), [interfaceSearchItems, interfaceQuery]);
+  const interfaceItems = useMemo(() => filterInterfaceReport(scopedInterfaces, {
+    query: interfaceDevice ? "" : interfaceQuery, device: interfaceDevice,
+  }), [scopedInterfaces, interfaceQuery, interfaceDevice]);
   const interfaceSummary = useMemo(() => summarizeInterfaceReport(interfaceItems), [interfaceItems]);
   const interfaceExport = useMemo(() => interfaceReportExport(interfaceItems), [interfaceItems]);
   const interfaceOptions = useMemo(() => interfaceReport.items.filter((i) => i.port && (filterOlt === "all" || String(i.port.olt_id) === filterOlt)), [interfaceReport, filterOlt]);
@@ -160,12 +173,13 @@ export default function Laporan() {
     filterOlt === "all" ? "Semua OLT" : selectedOlt?.name || "OLT tidak tersedia",
     filterInterface === "all" ? "Semua interface dan jalur belum dipetakan" : filterInterface === "unmapped" ? "Sumber belum dipetakan"
       : `${selectedInterface?.olt?.name || selectedInterface?.port.olt_name || "OLT"} / ${interfaceLabel(selectedInterface?.port)}`,
-    interfaceQuery.trim() ? `Pencarian: "${interfaceQuery.trim()}" (seluruh jalur interface yang cocok)` : "",
+    interfaceDevice ? `Pilihan: ${interfaceDevice.kind.toUpperCase()} ${interfaceDevice.name} (Rekaman ID ${interfaceDevice.id}; seluruh jalur interface yang memuatnya)`
+      : interfaceQuery.trim() ? `Pencarian: "${interfaceQuery.trim()}" (seluruh jalur interface yang cocok)` : "",
   ].filter(Boolean).join(" / ");
   const unconnectedCount = filterInterface === "all" && !interfaceQuery.trim() ? interfaceReport.routes.unconnectedOdps.filter((p) => filterOlt === "all" || odcs.some((d) => d.id === p.odc_id && String(d.olt_id) === filterOlt)).length : 0;
 
   // ---------- Laporan 1: alur core per ODC (sumber → splitter → tujuan) ----------
-  const barisAlur = useMemo(() => {
+  const allAlurRows = useMemo(() => {
     const hasil = [];
     for (const d of odcs) {
       if (filterOdc !== "all" && d.id !== Number(filterOdc)) continue;
@@ -183,7 +197,7 @@ export default function Laporan() {
         for (const r of rs) {
           hasil.push({
             key: `${d.id}-spl${t.root.id}-${r.odpId ?? `odc${r.odcAnakId}`}-${r.via.join("|")}`,
-            odc: d, sumber, core: t.core, jalur: r.via.join(" → "),
+            odc: d, sumber, core: t.core, odpId: r.odpId ?? null, targetOdcId: r.odcAnakId ?? null, jalur: r.via.join(" → "),
             tujuan: r.odpName
               ? `${r.odpName}${r.odcName ? ` · ${r.odcName}` : ""}`
               : `ODC anak: ${r.odcAnakName}${r.odcAnakCore != null ? ` · core ${r.odcAnakCore}` : ""}`,
@@ -194,19 +208,17 @@ export default function Laporan() {
         const group = interfaceReport.routes.groups.find((g) => Number(g.odc.id) === Number(d.id) && g.core === Number(l.odc_core));
         const sumber = sourceLabel(group ? [{ olt: group.olt, port: group.port }] : [], d);
         hasil.push({
-          key: `${d.id}-link-${l.id}`, odc: d, sumber, core: l.odc_core,
+          key: `${d.id}-link-${l.id}`, odc: d, sumber, core: l.odc_core, odpId: l.odp_id,
           jalur: "kabel langsung (tanpa splitter)",
           tujuan: `${l.odp_name} core ${l.odp_core} (${warnaCore(l.odp_core, odps.find((p) => p.id === l.odp_id)?.cable_type)})`,
         });
       }
     }
-    return hasil
-      .filter((b) => matchesQuery(q, b.odc.name, b.sumber, `core ${b.core}`, warnaCore(b.core, b.odc.cable_type), b.jalur, b.tujuan))
-      .sort((a, b) => a.odc.name.localeCompare(b.odc.name, "id", { numeric: true }) || a.core - b.core);
-  }, [odcs, odps, splitters, links, cores, interfaceReport, filterOdc, q]);
+    return hasil.sort((a, b) => a.odc.name.localeCompare(b.odc.name, "id", { numeric: true }) || a.core - b.core);
+  }, [odcs, odps, splitters, links, cores, interfaceReport, filterOdc]);
 
   // ---------- Laporan 2: power ODP (core warna apa, datang dari mana) ----------
-  const barisOdp = useMemo(() => {
+  const allOdpRows = useMemo(() => {
     // Rute via splitter dihitung per ODC sekali, lalu dikelompokkan per ODP
     const ruteSemua = [];
     for (const d of odcs) {
@@ -225,18 +237,47 @@ export default function Laporan() {
         const splDalam = splitters.filter((s) => s.odp_id === p.id);
         return { odp: p, viaSplitter, viaLangsung, powerCores, splDalam };
       })
-      .filter((b) =>
-        matchesQuery(
-          q,
-          b.odp.name, b.odp.odc_name, b.odp.location,
-          ...b.viaSplitter.map((r) => `core ${r.core} ${r.via.join(" ")}`),
-          ...b.viaLangsung.map((l) => `core ${l.odc_core}`),
-          ...b.powerCores.map((c) => `core ${c.core} ${warnaCore(c.core, b.odp.cable_type)} ${c.destination ?? ""}`),
-          ...b.splDalam.map((s) => `${s.name} ${s.ratio}`),
-        ),
-      )
       .sort((a, b) => a.odp.name.localeCompare(b.odp.name, "id", { numeric: true }));
-  }, [odcs, odps, splitters, links, cores, filterOdc, q]);
+  }, [odcs, odps, splitters, links, cores, filterOdc]);
+
+  const reportSearchItems = useMemo(() => {
+    const keys = new Set();
+    if (tab === "odc") {
+      odcs.filter(d => filterOdc === "all" || d.id === Number(filterOdc)).forEach(d => keys.add(`odc-${d.id}`));
+      allAlurRows.forEach(row => {
+        if (row.odpId) keys.add(`odp-${row.odpId}`);
+        if (row.targetOdcId) keys.add(`odc-${row.targetOdcId}`);
+      });
+    } else if (tab === "odp") {
+      allOdpRows.forEach(row => { keys.add(`odp-${row.odp.id}`); keys.add(`odc-${row.odp.odc_id}`); });
+    }
+    return deviceItems.filter(item => keys.has(item.key));
+  }, [tab, filterOdc, odcs, allAlurRows, allOdpRows, deviceItems]);
+  const reportDevice = !loading && !error && detailPick?.tab === tab ? reportSearchItems.find(item => item.key === detailPick.key) : null;
+  const reportResults = useMemo(() => filterDeviceSearchItems(reportSearchItems, q), [reportSearchItems, q]);
+  const barisAlur = useMemo(() => allAlurRows.filter(row => reportDevice
+    ? reportDevice.kind === "odc" ? row.odc.id === reportDevice.id || row.targetOdcId === reportDevice.id : row.odpId === reportDevice.id
+    : deviceSearchKind(q) ? deviceSearchKind(q) === "odc" || !!row.odpId
+      : matchesDeviceText(q, row.odc.name, row.sumber, `core ${row.core}`, warnaCore(row.core, row.odc.cable_type), row.jalur, row.tujuan)), [allAlurRows, q, reportDevice]);
+  const barisOdp = useMemo(() => allOdpRows.filter(row => reportDevice
+    ? reportDevice.kind === "odp" ? row.odp.id === reportDevice.id : row.odp.odc_id === reportDevice.id
+    : deviceSearchKind(q) ? true : matchesDeviceText(q,
+      row.odp.name, row.odp.odc_name, row.odp.location,
+      ...row.viaSplitter.map(r => `core ${r.core} ${r.via.join(" ")}`),
+      ...row.viaLangsung.map(l => `core ${l.odc_core}`),
+      ...row.powerCores.map(c => `core ${c.core} ${warnaCore(c.core, row.odp.cable_type)} ${c.destination ?? ""}`),
+      ...row.splDalam.map(s => `${s.name} ${s.ratio}`))), [allOdpRows, q, reportDevice]);
+  useDeviceSearchFocus(tab === "interface" && interfaceDevice ? interfacePick : reportDevice ? detailPick : null, resultsRef);
+  function changeInterfaceQuery(value) { setInterfacePick(null); setInterfaceQuery(value); }
+  function changeReportQuery(value) { setDetailPick(null); setQ(value); }
+  function chooseInterfaceResult(key) {
+    const item = interfaceResults.find(result => result.key === key);
+    if (item && !loading && !error && !pdfView) { setInterfaceQuery(item.name); setInterfacePick({ key }); }
+  }
+  function chooseReportResult(key) {
+    const item = reportResults.find(result => result.key === key);
+    if (item && !loading && !error && !pdfView) { setQ(item.name); setDetailPick({ key, tab }); }
+  }
 
   // ---------- Laporan 3: rekap core (tabel lama) ----------
   const rekapFiltered = useMemo(() => {
@@ -329,7 +370,7 @@ export default function Laporan() {
       ...(tab === "rekap" ? [
         `Segmen: ${source === "all" ? "Semua" : source === "olt_to_odc" ? "OLT -> ODC" : "ODC -> ODP"}`,
         `Status: ${status === "all" ? "Semua" : STATUS[status]?.label || status}`,
-      ] : [`Filter: ${odcAktif}`, q.trim() ? `Pencarian: "${q.trim()}"` : null]),
+      ] : [`Filter: ${odcAktif}`, reportDevice ? `Pilihan: ${reportDevice.kind.toUpperCase()} ${reportDevice.name} (Rekaman ID ${reportDevice.id})` : q.trim() ? `Pencarian: "${q.trim()}"` : null]),
       `${d.rows.length} baris`,
     ].filter(Boolean).join("  ·  ");
     const lines = doc.splitTextToSize(pdfReportText(keterangan), doc.internal.pageSize.getWidth() - 28);
@@ -412,7 +453,7 @@ export default function Laporan() {
               aria-selected={tab === t.id}
               aria-controls="laporan-hasil"
               className={`btn ${tab === t.id ? "btn-primary" : ""}`}
-              onClick={() => setTab(t.id)}
+              onClick={() => { setInterfacePick(null); setDetailPick(null); setTab(t.id); }}
             >
               <Icon size={14} /> {t.label}
             </button>
@@ -439,10 +480,8 @@ export default function Laporan() {
                 {interfaceOptions.map((i) => <option key={i.port.id} value={i.port.id}>{i.olt?.name || i.port.olt_name} / {interfaceLabel(i.port)}</option>)}
               </select>
             </Field>
-            <Field label="Pencarian" className="w-full sm:w-auto">
-              <SearchBox value={interfaceQuery} onChange={setInterfaceQuery} placeholder="Cari interface, ODC, ODP, core, lokasi…" className="w-full sm:w-72" />
-            </Field>
-            {(filterOlt !== "all" || filterInterface !== "all" || interfaceQuery) && <button className="btn self-end" onClick={() => { setFilterOlt("all"); setFilterInterface("all"); setInterfaceQuery(""); }}>Reset filter</button>}
+            <DeviceSearch label="Pencarian" value={interfaceQuery} items={interfaceResults} disabled={loading || !!error || !!pdfView} onChange={changeInterfaceQuery} onSelect={chooseInterfaceResult} placeholder="Cari interface, ODC, ODP, core, lokasi…" className="w-full sm:w-72" heading="Pilih ODC/ODP untuk melihat interface yang memuat ID tersebut" emptyText="Tidak ada saran ODC/ODP untuk kata ini. Laporan di bawah tetap mengikuti pencarian teks." />
+            {(filterOlt !== "all" || filterInterface !== "all" || interfaceQuery) && <button className="btn self-end" onClick={() => { setFilterOlt("all"); setFilterInterface("all"); changeInterfaceQuery(""); }}>Reset filter</button>}
           </>
         )}
         {(tab === "odc" || tab === "odp") && (
@@ -453,14 +492,17 @@ export default function Laporan() {
                 {odcs.map((d) => <option key={d.id} value={d.id}>{d.name} — {d.olt_name}</option>)}
               </select>
             </Field>
-            <Field label="Pencarian">
-              <SearchBox
-                value={q}
-                onChange={setQ}
-                placeholder={tab === "odc" ? "Cari ODC, core, warna, splitter, tujuan…" : "Cari ODP, core, warna, splitter…"}
-                className="w-full sm:w-72"
-              />
-            </Field>
+            <DeviceSearch
+              label="Pencarian"
+              value={q}
+              items={reportResults}
+              disabled={loading || !!error || !!pdfView}
+              emptyText="Tidak ada saran ODC/ODP untuk kata ini. Laporan di bawah tetap mengikuti pencarian teks."
+              onChange={changeReportQuery}
+              onSelect={chooseReportResult}
+              placeholder={tab === "odc" ? "Cari ODC, core, warna, splitter, tujuan…" : "Cari ODP, core, warna, splitter…"}
+              className="w-full sm:w-72"
+            />
           </>
         )}
         {tab === "rekap" && (
@@ -485,7 +527,8 @@ export default function Laporan() {
         </div>
       </Card>
 
-      <div id="laporan-hasil" role="tabpanel" aria-labelledby={`laporan-tab-${tab}`} aria-busy={loading}>
+      <div ref={resultsRef} id="laporan-hasil" role="tabpanel" tabIndex={-1} className="scroll-mt-16 focus:outline-none" aria-labelledby={`laporan-tab-${tab}`} aria-busy={loading} data-search-device={(tab === "interface" ? interfaceDevice : reportDevice)?.key || ""}>
+      {(tab === "interface" ? interfaceDevice : reportDevice) && <p className="mb-3 text-xs text-mut">Pilihan: <strong className="text-ink">{(tab === "interface" ? interfaceDevice : reportDevice).kind.toUpperCase()} · {(tab === "interface" ? interfaceDevice : reportDevice).name}</strong>{tab === "interface" ? " · seluruh jalur interface yang memuatnya tetap ditampilkan." : tab === "odp" && reportDevice.kind === "odc" ? " · filter ODC induk inventaris, bukan bukti sumber fisik." : " · hasil dan ekspor memakai ID perangkat terpilih."}</p>}
       {loading && <Card><p role="status" className="text-sm text-mut">Memuat data laporan…</p></Card>}
       {error && (
         <Card className="mb-4">
@@ -495,7 +538,7 @@ export default function Laporan() {
       {tab === "interface" && !loading && !error && (
         <>
           {(invalidOlt || invalidInterface) && <Card className="mb-4"><p role="alert" className="text-sm text-amber-300">Pilihan OLT/interface sudah tidak tersedia. Atur ulang filter untuk memilih sumber yang masih tercatat.</p></Card>}
-          <InterfaceReport items={interfaceItems} summary={interfaceSummary} unconnectedCount={unconnectedCount} />
+          <InterfaceReport items={interfaceItems} summary={interfaceSummary} unconnectedCount={unconnectedCount} expandAll={!!interfaceDevice} selectionRevision={interfacePick} />
         </>
       )}
 
@@ -517,7 +560,7 @@ export default function Laporan() {
               </thead>
               <tbody>
                 {barisAlur.map((b) => (
-                  <tr key={b.key} className="border-b border-line-soft last:border-0">
+                  <tr key={b.key} data-report-odc={b.odc.id} data-report-odp={b.odpId} className="border-b border-line-soft last:border-0">
                     <td className="td font-medium">{b.odc.name}</td>
                     <td className="td text-mut">{b.sumber}</td>
                     <td className="td">{b.core == null ? <span className="text-xs text-amber-300">Core belum diisi</span> : <CoreChip core={b.core} cableType={b.odc.cable_type} small />}</td>
@@ -539,7 +582,7 @@ export default function Laporan() {
             const cableOdc = odcs.find((d) => d.id === b.odp.odc_id)?.cable_type;
             return (
               <Card key={b.odp.id}>
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2" data-power-odp={b.odp.id}>
                   <span className="font-semibold">{b.odp.name}</span>
                   <Badge cls="bg-slate-500/15 text-slate-300">Induk: {b.odp.odc_name}</Badge>
                   <Badge cls="bg-amber-500/15 text-amber-300">{getCableInfo(b.odp.cable_type)?.label ?? b.odp.cable_type}</Badge>

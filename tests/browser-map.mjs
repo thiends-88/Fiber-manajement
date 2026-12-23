@@ -227,6 +227,34 @@ async function selectList(page, kind, id) {
     .locator(`[data-selected-device="${kind.toLowerCase()}-${id}"]`)
     .waitFor();
 }
+const mapSearch = (page) => page.getByRole("combobox", { name: "Cari nama, lokasi, atau induk…", exact: true });
+async function typeMapSearch(page, query) {
+  await mapSearch(page).fill(query);
+  await page.locator(".map-device-search .device-search-menu").waitFor();
+}
+async function chooseMapSearch(page, kind, id) {
+  await page.locator(`[data-map-search-key="${kind}-${id}"]`).click();
+  await page.locator(`[data-selected-device="${kind}-${id}"]`).waitFor();
+  await page.locator(".map-device-search .device-search-menu").waitFor({ state: "hidden" });
+}
+const fullMapDialog = page => page.getByRole("dialog", { name: "Peta jaringan layar penuh", exact: true });
+const fullMapSearch = page => fullMapDialog(page).getByRole("combobox", { name: "Cari ODC / ODP…", exact: true });
+const fullMapOptions = page => fullMapDialog(page).locator(".device-search-options [role=option]");
+async function openFullMap(page) {
+  await page.getByRole("button", { name: "Peta layar penuh", exact: true }).click();
+  await fullMapSearch(page).waitFor();
+}
+async function typeFullMapSearch(page, query) {
+  await fullMapSearch(page).fill(query);
+  await fullMapDialog(page).locator(".device-search-menu").waitFor();
+}
+async function chooseFullMapSearch(page, kind, id, touch = false) {
+  const option = fullMapDialog(page).locator(`[data-map-search-key="${kind}-${id}"]`);
+  if (touch) await option.tap(); else await option.click();
+  await fullMapDialog(page).locator(".device-search-menu").waitFor({ state: "hidden" });
+  await page.locator(`[data-selected-device="${kind}-${id}"]`).waitFor();
+  assert.ok(await fullMapDialog(page).isVisible(), "Memilih hasil tidak boleh keluar layar penuh");
+}
 function parseKmz(bytes) {
   const files = unzipSync(bytes);
   assert.deepEqual(Object.keys(files).sort(), [
@@ -777,7 +805,7 @@ try {
         /2 titik valid/,
       );
       await page
-        .getByRole("textbox", {
+        .getByRole("combobox", {
           name: "Cari nama, lokasi, atau induk…",
           exact: true,
         })
@@ -1759,6 +1787,392 @@ try {
       debugPage = page;
     },
   );
+  const searchCtx = await context(), searchPage = await searchCtx.newPage();
+  debugPage = searchPage;
+  await loginPage(searchPage);
+  await toMap(searchPage, 12);
+  await check("ketik odp: daftar lokal termasuk tanpa GPS dan nama markup aman, tidak fetch core sebelum memilih", async () => {
+    const before = requests.length;
+    await typeMapSearch(searchPage, "odp");
+    assert.equal(await searchPage.locator(".map-device-search .device-search-options [role=option]").count(), 5);
+    assert.ok((await searchPage.locator("[data-map-search-key]").evaluateAll(els => els.map(el => el.dataset.mapSearchKey))).every(key => key.startsWith("odp-")));
+    const unsafe = searchPage.locator(`[data-map-search-key="odp-${f.Q2.id}"]`);
+    assert.ok((await unsafe.innerText()).includes(f.Q2.name));
+    assert.equal(await unsafe.locator("img,script,iframe,svg[onload]").count(), 0);
+    assert.match(await searchPage.locator(`[data-map-search-key="odp-${f.Q5.id}"]`).innerText(), /Belum ada koordinat valid/);
+    assert.equal(requests.length, before);
+    await searchPage.screenshot({ path: path.join(artifacts, "pencarian-odp-desktop.png"), fullPage: false });
+  });
+  await check("pilih hasil ODP: peta zoom/fokus, popup core/interface/ODC dan sidebar langsung terbuka, tepat satu GET", async () => {
+    const before = requests.length;
+    await chooseMapSearch(searchPage, "odp", f.Q2.id);
+    const popup = searchPage.locator(`[data-odp-popup="${f.Q2.id}"][aria-busy="false"]`);
+    await popup.waitFor();
+    assert.match(await popup.innerText(), /1\/2\/1 — ODC-PETA-ROOT/);
+    assert.ok(await popup.getByRole("img", { name: /Core 7 · Biru · Tube 2/ }).isVisible());
+    assert.equal(await mapSearch(searchPage).inputValue(), f.Q2.name);
+    assert.ok(Number(await searchPage.locator(".network-map-canvas").getAttribute("data-map-zoom")) >= 18);
+    await searchPage.waitForFunction(() => document.activeElement?.classList.contains("network-map-canvas"));
+    const marker = await searchPage.locator(".network-map-selected").boundingBox();
+    const canvas = await searchPage.locator(".network-map-canvas").boundingBox();
+    assert.ok(marker.x >= canvas.x && marker.x + marker.width <= canvas.x + canvas.width);
+    assert.ok(canvas.y < 150, "Pilihan menggulir langsung ke peta, bukan tetap di pencarian");
+    assert.equal(await searchPage.getByRole("dialog", { name: "Detail sambungan ODP", exact: true }).count(), 0);
+    assert.equal(requests.slice(before).filter(r => r.url().includes(`map-data?odp_id=${f.Q2.id}`)).length, 1);
+    assert.ok(requests.slice(before).every(r => r.method() === "GET"));
+    await searchPage.getByRole("button", { name: "Peta layar penuh", exact: true }).click();
+    await popup.waitFor();
+    assert.equal(requests.slice(before).filter(r => r.url().includes("?odp_id=")).length, 1);
+    await searchPage.getByRole("button", { name: "Keluar layar penuh", exact: true }).click();
+  });
+  await check("pilihan OLT/ODC lewat keyboard dan titik kolokasi membuka identitas perangkat yang benar", async () => {
+    await typeMapSearch(searchPage, "olt");
+    await mapSearch(searchPage).press("Home");
+    const activeId = await mapSearch(searchPage).getAttribute("aria-activedescendant");
+    assert.ok(activeId);
+    const chosenOlt = await searchPage.locator('[role="option"][aria-selected="true"]').getAttribute("data-map-search-key");
+    await mapSearch(searchPage).press("Enter");
+    await searchPage.locator(`[data-selected-device="${chosenOlt}"]`).waitFor();
+    await searchPage.locator(".leaflet-popup-content").filter({ hasText: "OLT-PETA" }).waitFor();
+    await typeMapSearch(searchPage, "odc");
+    await chooseMapSearch(searchPage, "odc", f.R.id);
+    await searchPage.getByTitle(`ODC · ${f.R.name}`, { exact: true }).waitFor();
+    await searchPage.getByTitle(`ODP · ${f.Q1.name}`, { exact: true }).waitFor();
+    await searchPage.locator(".leaflet-popup-content strong").filter({ hasText: f.R.name }).waitFor();
+    assert.ok(Number(await searchPage.locator(".network-map-canvas").getAttribute("data-map-zoom")) >= 18);
+    assert.equal(await searchPage.locator(".network-map-selected").getAttribute("title"), `ODC · ${f.R.name}`);
+  });
+  await check("pencarian tanpa GPS menutup popup lama, membuka detail tanpa titik palsu dan tanpa GET detail", async () => {
+    await typeMapSearch(searchPage, "odp");
+    const before = requests.length;
+    await chooseMapSearch(searchPage, "odp", f.Q5.id);
+    await searchPage.locator(".leaflet-popup").waitFor({ state: "detached" });
+    assert.equal(await searchPage.locator(".network-map-marker,.network-map-cluster").count(), 0);
+    await mapReady(searchPage, 0);
+    const detail = searchPage.locator(`[data-selected-device="odp-${f.Q5.id}"]`);
+    assert.ok(await detail.getByRole("button", { name: "Fokus titik", exact: true }).isDisabled());
+    // Fokus dipasang pada RAF sesudah snapshot/daftar selesai dirender.
+    await searchPage.waitForFunction(key => document.activeElement === document.querySelector(`[data-selected-device="${key}"]`), `odp-${f.Q5.id}`);
+    assert.equal(requests.length, before);
+  });
+  await check("Escape/klik luar/hasil kosong dan filter induk tidak memilih perangkat lain", async () => {
+    await typeMapSearch(searchPage, "odp");
+    await mapSearch(searchPage).press("ArrowDown");
+    await mapSearch(searchPage).press("Escape");
+    assert.equal(await mapSearch(searchPage).getAttribute("aria-expanded"), "false");
+    assert.equal(await mapSearch(searchPage).inputValue(), "odp");
+    await mapSearch(searchPage).press("ArrowDown");
+    await searchPage.getByRole("heading", { name: "Peta Jaringan / KMZ", exact: true }).click();
+    assert.equal(await mapSearch(searchPage).getAttribute("aria-expanded"), "false");
+    await searchPage.getByLabel("OLT induk inventaris", { exact: true }).selectOption(String(f.B.id));
+    await typeMapSearch(searchPage, "odp");
+    assert.equal(await searchPage.locator(".map-device-search .device-search-options [role=option]").count(), 1);
+    assert.ok(await searchPage.locator(`[data-map-search-key="odp-${f.Q4.id}"]`).isVisible());
+    await typeMapSearch(searchPage, "tidak-ada-xyz");
+    await searchPage.getByText("Tidak ada perangkat yang cocok. Coba nama lain atau ubah filter.", { exact: true }).waitFor();
+    await mapSearch(searchPage).press("Enter");
+    assert.equal(await searchPage.locator("[data-selected-device]").count(), 0);
+    await searchPage.getByRole("button", { name: "Bersihkan pencarian", exact: true }).click();
+    assert.equal(await mapSearch(searchPage).inputValue(), "");
+    assert.equal(await searchPage.locator(".map-device-search .device-search-options [role=option]").count(), 0);
+    await fullMap(searchPage, 12);
+  });
+  await check("ganti pilihan saat GET popup lama pending tidak memasang detail/core ke ODP yang salah", async () => {
+    let arrived;
+    const seen = new Promise(resolve => { arrived = resolve; });
+    const gate = new Promise(resolve => { releaseGate = resolve; });
+    await searchPage.route(BASE + `/api/map-data?odp_id=${f.Q2.id}`, async route => {
+      arrived();
+      await gate;
+      await route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ error: "Respons ODP lama ditahan untuk tes" }) });
+    });
+    await typeMapSearch(searchPage, "odp");
+    await chooseMapSearch(searchPage, "odp", f.Q2.id);
+    await seen;
+    await typeMapSearch(searchPage, "odp");
+    await chooseMapSearch(searchPage, "odp", f.Q3.id);
+    await searchPage.locator(`[data-odp-popup="${f.Q3.id}"][aria-busy="false"]`).waitFor();
+    releaseGate(); releaseGate = null;
+    await searchPage.waitForLoadState("networkidle");
+    assert.equal(await searchPage.locator(`[data-odp-popup="${f.Q2.id}"]`).count(), 0);
+    assert.equal(await searchPage.locator(`[data-selected-device="odp-${f.Q3.id}"]`).count(), 1);
+    // Wrapper popup lama dapat masih ada selama fade-out Leaflet; periksa
+    // konten aktif berdasarkan ID, bukan locator global yang dapat berisi dua wrapper.
+    assert.doesNotMatch(await searchPage.locator(`[data-odp-popup="${f.Q3.id}"]`).innerText(), /Sambungan belum dapat dimuat|Respons ODP lama/);
+    await searchPage.unroute(BASE + `/api/map-data?odp_id=${f.Q2.id}`);
+  });
+  await searchCtx.close(); debugPage = page;
+
+  const fullCtx = await context(), fullPage = await fullCtx.newPage();
+  debugPage = fullPage;
+  await loginPage(fullPage, readerEmail, readerPassword);
+  await toMap(fullPage, 12);
+  const fullscreenStart = requests.length;
+  const fullscreenCanvas = await fullPage.locator(".network-map-canvas").elementHandle();
+  const fullscreenMapId = await fullscreenCanvas.evaluate(el => el._leaflet_id);
+  await check("pencarian layar penuh terlihat dalam dialog, hanya ODC/ODP, query sinkron dan tanpa request per ketikan", async () => {
+    await openFullMap(fullPage);
+    const before = requests.length;
+    await typeFullMapSearch(fullPage, "odp");
+    assert.equal(await fullMapOptions(fullPage).count(), 5);
+    assert.ok((await fullMapOptions(fullPage).evaluateAll(els => els.map(el => el.dataset.mapSearchKey))).every(key => key.startsWith("odp-")));
+    assert.equal(await mapSearch(fullPage).inputValue(), "odp");
+    assert.notEqual(await mapSearch(fullPage).getAttribute("id"), await fullMapSearch(fullPage).getAttribute("id"));
+    const unsafe = fullMapDialog(fullPage).locator(`[data-map-search-key="odp-${f.Q2.id}"]`);
+    assert.ok((await unsafe.innerText()).includes(f.Q2.name));
+    assert.equal(await unsafe.locator("img,script,iframe,svg[onload]").count(), 0);
+    await typeFullMapSearch(fullPage, "olt");
+    assert.equal(await fullMapOptions(fullPage).count(), 0);
+    await fullMapDialog(fullPage).getByText("Tidak ada ODC/ODP yang cocok. Coba kata lain atau reset filter peta.", { exact: true }).waitFor();
+    assert.equal(requests.length, before);
+    assert.equal(await fullscreenCanvas.evaluate(el => el === document.querySelector(".network-map-canvas") && el._leaflet_id), fullscreenMapId);
+    await typeFullMapSearch(fullPage, "odp");
+    await fullPage.screenshot({ path: path.join(artifacts, "pencarian-layar-penuh-desktop.png"), fullPage: false });
+  });
+  await check("pilih ODP dari pencarian layar penuh langsung zoom/popup core/interface/ODC tanpa keluar atau klik ikon kedua", async () => {
+    const before = requests.length;
+    await chooseFullMapSearch(fullPage, "odp", f.Q2.id);
+    const popup = fullMapDialog(fullPage).locator(`[data-odp-popup="${f.Q2.id}"][aria-busy="false"]`);
+    await popup.waitFor();
+    assert.match(await popup.innerText(), /1\/2\/1 — ODC-PETA-ROOT/);
+    assert.ok(await popup.getByRole("img", { name: /Core 7 · Biru · Tube 2/ }).isVisible());
+    assert.equal(await fullMapSearch(fullPage).inputValue(), f.Q2.name);
+    assert.ok(Number(await fullPage.locator(".network-map-canvas").getAttribute("data-map-zoom")) >= 18);
+    await fullPage.waitForFunction(() => document.activeElement?.classList.contains("network-map-canvas"));
+    assert.equal(await fullPage.getByRole("dialog", { name: "Detail sambungan ODP", exact: true }).count(), 0);
+    assert.equal(requests.slice(before).filter(r => r.url().includes(`map-data?odp_id=${f.Q2.id}`)).length, 1);
+    assert.ok(requests.slice(before).every(r => r.method() === "GET"));
+    assert.equal(await fullscreenCanvas.evaluate(el => el._leaflet_id), fullscreenMapId);
+    await fullPage.screenshot({ path: path.join(artifacts, "pilihan-layar-penuh-desktop.png"), fullPage: false });
+  });
+  await check("ODC kolokasi dipilih tepat lewat keyboard, popup dan fokus tetap dalam peta layar penuh", async () => {
+    await typeFullMapSearch(fullPage, f.R.name);
+    const before = requests.length;
+    await fullMapSearch(fullPage).press("Home");
+    assert.equal(await fullMapDialog(fullPage).locator('[role="option"][aria-selected="true"]').getAttribute("data-map-search-key"), `odc-${f.R.id}`);
+    await fullMapSearch(fullPage).press("Enter");
+    await fullMapDialog(fullPage).locator(".leaflet-popup-content strong").filter({ hasText: f.R.name }).waitFor();
+    assert.equal(await fullMapDialog(fullPage).locator(".network-map-selected").getAttribute("title"), `ODC · ${f.R.name}`);
+    await fullPage.waitForFunction(() => document.activeElement?.classList.contains("network-map-canvas"));
+    assert.equal(requests.length, before);
+    assert.equal(await fullPage.locator('[data-map-fullpage="true"]').count(), 1);
+  });
+  await check("GPS kosong pada pencarian layar penuh menampilkan pesan/fokus di dalam dialog, tanpa popup lama atau titik palsu", async () => {
+    await typeFullMapSearch(fullPage, "odp"); const before = requests.length;
+    await chooseFullMapSearch(fullPage, "odp", f.Q5.id);
+    const notice = fullMapDialog(fullPage).locator(`[data-fullpage-missing="odp-${f.Q5.id}"]`);
+    await notice.waitFor();
+    assert.match(await notice.innerText(), /Belum ada koordinat valid.*Titik tidak dibuat/);
+    await fullPage.waitForFunction(key => document.activeElement === document.querySelector(`[data-fullpage-missing="${key}"]`), `odp-${f.Q5.id}`);
+    await fullPage.locator(".leaflet-popup").waitFor({ state: "detached" });
+    assert.equal(await fullPage.locator(".network-map-marker,.network-map-cluster").count(), 0);
+    assert.equal(requests.length, before);
+    await fullPage.screenshot({ path: path.join(artifacts, "gps-kosong-layar-penuh.png"), fullPage: false });
+  });
+  await check("Escape menutup saran layar penuh terlebih dahulu; Escape kedua mengembalikan mode biasa, query dan scroll", async () => {
+    await typeFullMapSearch(fullPage, "odp");
+    await fullMapSearch(fullPage).press("ArrowDown");
+    await fullMapSearch(fullPage).press("Escape");
+    assert.ok(await fullMapDialog(fullPage).isVisible());
+    assert.equal(await fullMapSearch(fullPage).getAttribute("aria-expanded"), "false");
+    await fullMapSearch(fullPage).press("Escape");
+    await fullMapDialog(fullPage).waitFor({ state: "hidden" });
+    assert.equal(await mapSearch(fullPage).inputValue(), "odp");
+    assert.equal(await fullPage.evaluate(() => document.body.style.overflow), "");
+    assert.ok(await fullPage.getByRole("button", { name: "Peta layar penuh", exact: true }).evaluate(el => el === document.activeElement));
+    assert.equal(await fullscreenCanvas.evaluate(el => el._leaflet_id), fullscreenMapId);
+  });
+  await check("filter induk/jenis dipatuhi di layar penuh; clear/reset dan hasil kosong tidak memilih OLT/perangkat lain", async () => {
+    await fullPage.getByLabel("OLT induk inventaris", { exact: true }).selectOption(String(f.B.id));
+    await openFullMap(fullPage); await typeFullMapSearch(fullPage, "odp");
+    assert.equal(await fullMapOptions(fullPage).count(), 1);
+    assert.equal(await fullMapOptions(fullPage).first().getAttribute("data-map-search-key"), `odp-${f.Q4.id}`);
+    await fullMapDialog(fullPage).getByRole("button", { name: "Keluar layar penuh", exact: true }).click();
+    await fullPage.getByLabel("Jenis perangkat", { exact: true }).selectOption("olt");
+    await openFullMap(fullPage); await typeFullMapSearch(fullPage, "odp");
+    assert.equal(await fullMapOptions(fullPage).count(), 0);
+    await fullMapSearch(fullPage).press("Enter");
+    assert.equal(await fullPage.locator("[data-selected-device]").count(), 0);
+    await fullMapDialog(fullPage).getByRole("button", { name: "Bersihkan pencarian", exact: true }).click();
+    assert.equal(await fullMapSearch(fullPage).inputValue(), "");
+    assert.ok(await fullMapDialog(fullPage).isVisible());
+    await fullMapDialog(fullPage).getByRole("button", { name: "Reset filter peta", exact: true }).click();
+    await mapReady(fullPage, 12);
+    await typeFullMapSearch(fullPage, "odc");
+    assert.equal(await fullMapOptions(fullPage).count(), 6);
+    await fullMapSearch(fullPage).press("Tab");
+    assert.equal(await fullMapSearch(fullPage).getAttribute("aria-expanded"), "false");
+    assert.ok(await fullPage.evaluate(() => !!document.activeElement.closest('.network-map-fullpage')));
+    assert.ok(requests.slice(fullscreenStart).every(r => r.method() === "GET"));
+    assert.equal(await fullMapDialog(fullPage).getByRole("button", { name: /Atur koordinat|Impor jalur|Simpan/ }).count(), 0);
+  });
+  await fullscreenCanvas.dispose();
+  await fullCtx.close(); debugPage = page;
+
+  const manyCtx = await context(), many = await manyCtx.newPage();
+  debugPage = many;
+  await loginPage(many);
+  const inventoryBeforeSearch = await request("GET", "/api/map-data");
+  const searchSnapshot = structuredClone(inventoryBeforeSearch);
+  for (let i = 1; i <= 203; i++) searchSnapshot.odps.push({
+    ...searchSnapshot.odps.find(row => row.id === f.Q1.id), id: 5000 + i,
+    name: `ODP-PENCARIAN-${String(i).padStart(3, "0")}`,
+    coordinate_mode: "manual", latitude: -0.9 + i * 0.0001, longitude: 100.8,
+  });
+  for (const [id, parent] of [[6001, f.R.id], [6002, f.C.id]]) searchSnapshot.odps.push({
+    ...searchSnapshot.odps.find(row => row.id === f.Q1.id), id, odc_id: parent,
+    name: "ODP-NAMA-SAMA", coordinate_mode: "manual", latitude: -0.99, longitude: 100.8,
+  });
+  await many.route(BASE + "/api/map-data*", route => {
+    const selected = new URL(route.request().url()).searchParams.get("odp_id");
+    return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({
+      ...searchSnapshot,
+      ...(selected ? { odpDetail: { odpId: Number(selected), readAt: new Date().toISOString(), cores: [] } } : {}),
+    }) });
+  });
+  await toMap(many, 217);
+  await check("203 hasil dibatasi 20 opsi; halaman dan End/Enter mencapai perangkat terakhir tanpa fetch per ketikan", async () => {
+    const before = requests.length;
+    await typeMapSearch(many, "odp pencarian");
+    assert.equal(await many.locator(".map-device-search .device-search-options [role=option]").count(), 20);
+    assert.equal(await many.locator(".map-device-search .device-search-options [role=option]").first().getAttribute("aria-setsize"), "203");
+    await many.getByRole("button", { name: "Hasil pencarian berikutnya", exact: true }).click();
+    await many.locator('[data-map-search-key="odp-5021"]').waitFor();
+    await mapSearch(many).press("End");
+    assert.equal(await many.locator(".map-device-search .device-search-options [role=option]").count(), 3);
+    assert.equal(await many.locator('[role="option"][aria-selected="true"]').getAttribute("data-map-search-key"), "odp-5203");
+    assert.equal(requests.length, before);
+    await mapSearch(many).press("Enter");
+    await many.locator('[data-selected-device="odp-5203"]').waitFor();
+    await many.locator('[data-odp-popup="5203"][aria-busy="false"]').waitFor();
+    assert.equal(await mapSearch(many).inputValue(), "ODP-PENCARIAN-203");
+    assert.equal(requests.slice(before).filter(r => r.url().includes("?odp_id=")).length, 1);
+  });
+  await check("nama duplikat pada induk berbeda tetap terpisah, pilihan kedua memakai ID tepat", async () => {
+    await typeMapSearch(many, "odp nama sama");
+    assert.equal(await many.locator(".map-device-search .device-search-options [role=option]").count(), 2);
+    assert.match(await many.locator('[data-map-search-key="odp-6002"]').innerText(), /ODC-PETA-ANAK.*Rekaman ID 6002/);
+    await chooseMapSearch(many, "odp", 6002);
+    await many.locator('[data-odp-popup="6002"][aria-busy="false"]').waitFor();
+    assert.equal(await many.locator('[data-selected-device="odp-6002"]').count(), 1);
+    assert.equal(await many.locator('[data-odp-popup="6001"]').count(), 0);
+    assert.deepEqual(await request("GET", "/api/map-data"), inventoryBeforeSearch);
+  });
+  await check("pencarian layar penuh 203 hasil/duplikat tetap 20 per halaman dan tepat ID tanpa remount", async () => {
+    const canvasId = await many.locator(".network-map-canvas").evaluate(el => el._leaflet_id);
+    await openFullMap(many);
+    const before = requests.length;
+    await typeFullMapSearch(many, "odp pencarian");
+    assert.equal(await fullMapOptions(many).count(), 20);
+    assert.equal(await fullMapOptions(many).first().getAttribute("aria-setsize"), "203");
+    await fullMapDialog(many).getByRole("button", { name: "Hasil pencarian berikutnya", exact: true }).click();
+    await fullMapDialog(many).locator('[data-map-search-key="odp-5021"]').waitFor();
+    // Escape berlaku juga saat fokus berada pada tombol di dalam combobox.
+    await fullMapDialog(many).getByRole("button", { name: "Hasil pencarian berikutnya", exact: true }).focus();
+    await many.keyboard.press("Escape");
+    assert.ok(await fullMapDialog(many).isVisible());
+    assert.equal(await fullMapSearch(many).getAttribute("aria-expanded"), "false");
+    await fullMapSearch(many).focus();
+    await fullMapSearch(many).press("End");
+    assert.equal(await fullMapOptions(many).count(), 3);
+    assert.equal(requests.length, before);
+    await fullMapSearch(many).press("Enter");
+    await fullMapDialog(many).locator('[data-odp-popup="5203"][aria-busy="false"]').waitFor();
+    assert.equal(await fullMapSearch(many).inputValue(), "ODP-PENCARIAN-203");
+    assert.equal(await many.locator(".network-map-canvas").evaluate(el => el._leaflet_id), canvasId);
+    await typeFullMapSearch(many, "odp nama sama");
+    assert.equal(await fullMapOptions(many).count(), 2);
+    assert.match(await fullMapDialog(many).locator('[data-map-search-key="odp-6002"]').innerText(), /ODC-PETA-ANAK.*Rekaman ID 6002/);
+    await chooseFullMapSearch(many, "odp", 6002);
+    await fullMapDialog(many).locator('[data-odp-popup="6002"][aria-busy="false"]').waitFor();
+    assert.equal(await many.locator('[data-odp-popup="6001"]').count(), 0);
+    assert.deepEqual(await request("GET", "/api/map-data"), inventoryBeforeSearch);
+  });
+  await manyCtx.close(); debugPage = page;
+
+  await check("pencarian sentuh 390/320px muat viewport dan langsung menuju popup ODP tanpa klik ikon kedua", async () => {
+    for (const width of [390, 320]) {
+      const ctx = await context({ viewport: { width, height: 844 }, isMobile: true, hasTouch: true });
+      const mobile = await ctx.newPage(); debugPage = mobile;
+      await loginPage(mobile);
+      await toMap(mobile, 12);
+      await typeMapSearch(mobile, "odp");
+      const options = mobile.getByRole("listbox", { name: "Hasil pencarian perangkat", exact: true });
+      const box = await options.boundingBox();
+      assert.ok(box.x >= -1 && box.x + box.width <= width + 1);
+      await mobile.waitForFunction(() => {
+        const menu = document.querySelector(".map-device-search .device-search-menu")?.getBoundingClientRect();
+        return menu && menu.top >= 48 && menu.bottom <= innerHeight;
+      });
+      assert.ok(await mobile.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
+      await mobile.screenshot({ path: path.join(artifacts, `pencarian-odp-${width}.png`), fullPage: false });
+      const before = requests.length;
+      await mobile.locator(`[data-map-search-key="odp-${f.Q1.id}"]`).tap();
+      const popup = mobile.locator(`[data-odp-popup="${f.Q1.id}"][aria-busy="false"]`);
+      await popup.waitFor();
+      assert.ok((await popup.innerText()).includes(f.Q1.name));
+      await mobile.waitForFunction(() => document.activeElement?.classList.contains("network-map-canvas"));
+      const popupBox = await popup.boundingBox();
+      assert.ok(popupBox.x >= -1 && popupBox.x + popupBox.width <= width + 1);
+      const canvas = await mobile.locator(".network-map-canvas").boundingBox();
+      assert.ok(canvas.y < 150);
+      assert.equal(requests.slice(before).filter(r => r.url().includes("?odp_id=")).length, 1);
+      await mobile.screenshot({ path: path.join(artifacts, `pencarian-dipilih-${width}.png`), fullPage: false });
+      await ctx.close();
+    }
+    debugPage = page;
+  });
+  await check("pencarian layar penuh sentuh 390/320px dan tinggi pendek: daftar di atas Leaflet, popup/no GPS tetap di dialog", async () => {
+    for (const width of [390, 320]) {
+      const ctx = await context({ viewport: { width, height: 844 }, isMobile: true, hasTouch: true });
+      const mobile = await ctx.newPage(); debugPage = mobile;
+      await loginPage(mobile, readerEmail, readerPassword); await toMap(mobile, 12);
+      const mapId = await mobile.locator(".network-map-canvas").evaluate(el => el._leaflet_id);
+      await openFullMap(mobile); const before = requests.length;
+      await typeFullMapSearch(mobile, "odp");
+      await mobile.waitForFunction(() => {
+        const menu = document.querySelector('.network-map-fullpage-controls .device-search-menu')?.getBoundingClientRect();
+        const input = document.querySelector('.network-map-fullpage-controls input')?.getBoundingClientRect();
+        const option = document.querySelector('.network-map-fullpage-controls [role="option"]')?.getBoundingClientRect();
+        return menu && input && option && menu.left >= 0 && menu.right <= innerWidth + 1 && menu.bottom <= innerHeight &&
+          input.top >= 0 && input.bottom < innerHeight && !!document.elementFromPoint(option.left + 20, option.top + 20)?.closest('[data-map-search-key]');
+      });
+      assert.ok(await mobile.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
+      assert.equal(requests.length, before);
+      await mobile.screenshot({ path: path.join(artifacts, `pencarian-layar-penuh-${width}.png`), fullPage: false });
+      // Tinggi viewport pendek menguji tata letak saat area layar berkurang;
+      // bukan simulasi keyboard OS fisik atau pengujian perangkat sungguhan.
+      await mobile.setViewportSize({ width, height: 430 });
+      await mobile.waitForFunction(() => {
+        const menu = document.querySelector('.network-map-fullpage-controls .device-search-menu')?.getBoundingClientRect();
+        return menu && menu.top >= 0 && menu.bottom <= innerHeight && menu.right <= innerWidth + 1;
+      });
+      await mobile.screenshot({ path: path.join(artifacts, `pencarian-layar-penuh-pendek-${width}.png`), fullPage: false });
+      await mobile.setViewportSize({ width, height: 844 });
+      await chooseFullMapSearch(mobile, "odp", f.Q2.id, true);
+      const popup = fullMapDialog(mobile).locator(`[data-odp-popup="${f.Q2.id}"][aria-busy="false"]`);
+      await popup.waitFor();
+      assert.match(await popup.innerText(), /1\/2\/1 — ODC-PETA-ROOT/);
+      assert.ok(await popup.getByRole("img", { name: /Core 7 · Biru · Tube 2/ }).isVisible());
+      await mobile.waitForFunction(() => document.activeElement?.classList.contains("network-map-canvas"));
+      const box = await popup.boundingBox();
+      assert.ok(box.x >= -1 && box.x + box.width <= width + 1 && box.y >= 0 && box.y + box.height <= 844);
+      assert.equal(requests.slice(before).filter(r => r.url().includes("?odp_id=")).length, 1);
+      await mobile.screenshot({ path: path.join(artifacts, `pilihan-layar-penuh-${width}.png`), fullPage: false });
+      await typeFullMapSearch(mobile, "odp"); const noGpsBefore = requests.length;
+      await chooseFullMapSearch(mobile, "odp", f.Q5.id, true);
+      await mobile.waitForFunction(key => document.activeElement === document.querySelector(`[data-fullpage-missing="${key}"]`), `odp-${f.Q5.id}`);
+      assert.equal(await mobile.locator(".network-map-marker,.network-map-cluster").count(), 0);
+      assert.equal(requests.length, noGpsBefore);
+      assert.equal(await mobile.locator(".network-map-canvas").evaluate(el => el._leaflet_id), mapId);
+      await fullMapDialog(mobile).getByRole("button", { name: "Keluar layar penuh", exact: true }).tap();
+      await fullMapDialog(mobile).waitFor({ state: "hidden" });
+      assert.equal(await mobile.evaluate(() => document.body.style.overflow), "");
+      assert.equal(await mapSearch(mobile).inputValue(), f.Q5.name);
+      await ctx.close();
+    }
+    debugPage = page;
+  });
   await check(
     "tidak ada token URL atau exception JavaScript dari alur nyata",
     () => {

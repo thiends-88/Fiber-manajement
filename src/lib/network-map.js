@@ -2,6 +2,7 @@ import { resolveCoordinates, coordinateText } from "./coordinates.js";
 import { feederInputUsage } from "./interface-routes.js";
 import { interfaceLabel } from "./interfaces.js";
 import { getCableInfo } from "./fiber.js";
+import { normalizeMapSearch } from "./map-search.js";
 
 export const MAP_TYPES = {
   olt: { label: "OLT", color: "#38bdf8", path: "/olt", param: "olt" },
@@ -83,16 +84,14 @@ export function buildNetworkMap(data = {}) {
         odcName: odc?.name || "",
         link: `${MAP_TYPES[kind].path}?${MAP_TYPES[kind].param}=${encodeURIComponent(record.id)}`,
       };
-      node.searchText = [
+      node.searchText = normalizeMapSearch([
         node.name,
         node.location,
         node.oltName,
         node.odcName,
         MAP_TYPES[kind].label,
         coordinateText(coordinates),
-      ]
-        .join(" ")
-        .toLowerCase();
+      ].join(" "));
       nodes.push(node);
     }
   nodes.sort(
@@ -282,12 +281,14 @@ export function filterNetworkMap(
   model,
   { oltId = "", odcId = "", kind = "", query = "" } = {},
 ) {
-  const q = String(query).trim().toLowerCase();
+  const q = normalizeMapSearch(query);
+  const typeOnly = Object.hasOwn(MAP_TYPES, q) ? q : "";
   const nodes = model.nodes.filter(
     (node) =>
       (!oltId || String(node.oltId) === String(oltId)) &&
       (!odcId || String(node.odcId) === String(odcId)) &&
       (!kind || node.kind === kind) &&
+      (!typeOnly || node.kind === typeOnly) &&
       (!q || node.searchText.includes(q)),
   );
   const keys = new Set(nodes.map((n) => n.key));

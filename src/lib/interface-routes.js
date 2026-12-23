@@ -2,6 +2,7 @@
 // Port feeder yang terdaftar di ODC BELUM berarti setiap core berasal darinya.
 import { colorForCoreInCable, coresPerTube, splitterPorts } from "./fiber.js";
 import { interfaceDetails, interfaceLabel, sortInterfaces } from "./interfaces.js";
+import { deviceSearchKind, hasSearchDevice, matchesDeviceText } from "./device-search.js";
 
 export function directInputSplitters(splitters = []) {
   const received = new Set();
@@ -172,9 +173,10 @@ export function buildInterfaceRoutes({ olts = [], ports = [], odcs = [], odps = 
   };
 }
 
-export function filterInterfaceGroups(groups, { oltId = "", portId = "", query = "" } = {}) {
-  const q = String(query).trim().toLowerCase();
+export function filterInterfaceGroups(groups, { oltId = "", portId = "", query = "", device = null } = {}) {
+  const kind = deviceSearchKind(query);
   return groups.filter((g) => (!oltId || Number(g.olt?.id) === Number(oltId))
     && (!portId || (portId === "unmapped" ? !g.port : Number(g.port?.id) === Number(portId)))
-    && (!q || g.searchText.includes(q)));
+    && hasSearchDevice(g, device)
+    && (kind ? !!g[`${kind}Ids`]?.size : matchesDeviceText(query, g.searchText)));
 }

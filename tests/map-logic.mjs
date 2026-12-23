@@ -15,6 +15,7 @@ import {
   MAP_NOTICE,
 } from "../src/lib/network-map.js";
 import { buildKml, createKmz, xmlEscape } from "../src/lib/kmz.js";
+import { normalizeMapSearch, rankMapSearchResults } from "../src/lib/map-search.js";
 import { mapFixture } from "./map-fixture.mjs";
 let passed = 0,
   failed = 0;
@@ -415,6 +416,42 @@ check(
     );
   },
 );
+check("pencarian OLT/ODC/ODP saja hanya memilih jenisnya, termasuk tanpa GPS", () => {
+  for (const kind of ["olt", "odc", "odp"]) {
+    const found = filterNetworkMap(model, { query: `  ${kind.toUpperCase()} ` });
+    assert.equal(found.nodes.length, fixture[`${kind}s`].length);
+    assert.ok(found.nodes.every(node => node.kind === kind));
+  }
+  assert.equal(filterNetworkMap(model, { kind: "olt", query: "odp" }).nodes.length, 0);
+});
+check("nama dapat dicari dengan spasi/tanda hubung/underscore tanpa mengubah data", () => {
+  const original = JSON.stringify(fixture);
+  for (const query of ["odp uji c", "ODP-UJI-C", "  odp _ uji - c  ", "ＯＤＰ－ＵＪＩ－Ｃ"])
+    assert.deepEqual(filterNetworkMap(model, { query }).nodes.map(node => node.key), ["odp-3"]);
+  assert.equal(normalizeMapSearch(" ODP - 0042 "), "odp 0042");
+  assert.equal(JSON.stringify(fixture), original);
+});
+check("hasil pencarian tetap menghormati induk/jenis dan alamat/koordinat lama", () => {
+  assert.equal(filterNetworkMap(model, { query: "ODP", oltId: 2 }).nodes.length, 2);
+  assert.equal(filterNetworkMap(model, { query: "ODP", odcId: 1 }).nodes.length, 2);
+  assert.deepEqual(filterNetworkMap(model, { query: "tiang depan" }).nodes.map(n => n.key), ["odp-4"]);
+  assert.ok(filterNetworkMap(model, { query: "100.73" }).nodes.some(n => n.key === "odp-3"));
+});
+check("hasil nama sendiri didahulukan dibanding kecocokan induk; model tidak diurut ulang", () => {
+  const nodes = filterNetworkMap(model, { query: "odc uji a" }).nodes;
+  const before = nodes.map(n => n.key);
+  const sorted = rankMapSearchResults(nodes, "odc uji a");
+  assert.equal(sorted[0].key, "odc-1");
+  assert.deepEqual(nodes.map(n => n.key), before);
+});
+check("nama duplikat dan markup tidak digabung atau diperlakukan sebagai pola/HTML", () => {
+  const copy = structuredClone(fixture);
+  copy.odps.push({ ...copy.odps[0], id: 99 });
+  const result = filterNetworkMap(buildNetworkMap(copy), { query: "ODP-UJI-A" });
+  assert.deepEqual(rankMapSearchResults(result.nodes, "ODP-UJI-A").map(n => n.key), ["odp-1", "odp-99"]);
+  assert.deepEqual(filterNetworkMap(model, { query: "</name><script>" }).nodes.map(n => n.key), ["odp-2"]);
+  assert.equal(filterNetworkMap(model, { query: ".*" }).nodes.length, 0);
+});
 const icons = Object.fromEntries(
   ["olt", "odc", "odp"].map((kind) => [
     kind,
