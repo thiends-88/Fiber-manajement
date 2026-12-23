@@ -106,9 +106,17 @@ lapangan.
     yang memiliki GPS valid, termasuk titik yang belum dipetakan sumbernya. Ikon
     dibedakan, **nama OLT/ODC/ODP langsung terlihat di samping simbol** tanpa
     perlu klik/hover. Titik bertumpuk dikelompokkan; nama mengikuti ikon saat grup
-    dibuka/diperbesar. Tersedia detail/filter, **Tampilkan
-    Semua Titik**, **Peta layar penuh** (keluar dengan tombol/Esc), dan
-    **Unduh KMZ Lengkap** untuk Google Earth. Kolom Lokasi lama
+    dibuka/diperbesar. **Cari / pilih perangkat:** ketik `odp`, `odc`, `olt`, atau
+    nama/lokasi/induk untuk menampilkan pilihan dari data yang sudah dimuat.
+    Memilih hasil langsung memfokuskan titik dan membuka popup/detail, tanpa
+    klik ikon kedua; perangkat tanpa GPS tetap dapat dipilih untuk melihat detail.
+    Pilihan mengikuti filter aktif, mendukung keyboard/HP dan 20 hasil per halaman,
+    tanpa request per ketikan atau perubahan inventaris. Tersedia **Tampilkan
+    Semua Titik**, **Peta layar penuh**, dan **Unduh KMZ Lengkap** untuk Google
+    Earth. Pada layar penuh tersedia **Cari ODC / ODP…** di atas: pilih hasil
+    langsung menuju titik dan popup **tanpa keluar layar penuh**. GPS kosong
+    diberi pesan di dalam peta; reset filter juga tersedia. Esc menutup saran
+    dahulu, lalu Esc berikutnya/tombol keluar kembali ke tampilan biasa. Kolom Lokasi lama
     tetap disimpan; GPS dapat diisi terpisah atau dinonaktifkan tanpa menghapus
     alamat. **Impor jalur KMZ/KML/XML/CSV** dengan pratinjau dan konfirmasi,
     warna/belokan sumber, tampil/sembunyi/fokus/hapus per kumpulan, serta detail
@@ -176,6 +184,31 @@ Nama/induk perangkat tetap terlihat agar input tidak tertukar.
 Fitur ini ditambahkan pada **PR #11**, bukan PR #10. Gunakan setelah perubahan
 sudah di-merge dan instalasi diperbarui; hasil uji/batas jaminan tercatat di
 [laporan update dan navigasi](UJI-UPDATE-EXISTING-2026-11-06.md).
+
+## Pencarian ODC/ODP dengan pilihan langsung
+
+Kolom pencarian pada **ODC**, **ODP**, **Alur Core / Diagram**, serta
+**Laporan → Per Interface / Alur Core ODC / Power ODP** menampilkan saran dari
+perangkat yang sudah tercatat. Ketik `odp` atau `odc`, lalu klik/sentuh satu
+hasil atau gunakan **↑/↓ + Enter**. Nama sama tetap dibedakan menurut ID.
+
+- **ODC/ODP:** langsung menuju area input perangkat tersebut, tanpa klik baris
+  kedua atau menggulir daftar panjang. Hak tulis tetap mengikuti peran.
+- **Alur Core/Diagram:** memilih jalur yang memuat ID perangkat, mempertahankan
+  asal dan cabang lengkap; diagram langsung membuka sorotan/rinciannya.
+- **Laporan:** menyaring hasil dan ekspor CSV/PDF menurut pilihan. Per Interface
+  tetap menampilkan seluruh jalur interface yang memuat perangkat, bukan hanya
+  satu baris ODP. Di Power ODP, memilih ODC berarti **induk inventaris**,
+  bukan bukti sumber fisik.
+- Pencarian teks biasa (core, warna, splitter, interface, lokasi) tetap bekerja
+  sesuai menu. Saran mengikuti filter aktif, maksimal **20 per halaman**, lokal
+  dari data yang sudah dimuat, tanpa request per ketikan atau perubahan DB.
+- **Dropdown Pilih ODC/ODP pada Mapping/form, pencarian OLT dan pencarian segmen
+  tidak diubah.** Peta tetap mendukung pencarian OLT/ODC/ODP dan popup ringkasnya.
+
+Lihat [cara memakai pencarian](PANDUAN-INTERFACE.md#pencarian-odcodp-di-menu-terkait)
+dan [cakupan pengujiannya](UJI-PENCARIAN-ODC-ODP.md). Perubahan di working branch
+belum otomatis terpasang pada server Proxmox.
 
 ## Tampilan (mode + warna)
 
@@ -289,7 +322,7 @@ npm run test:routes   # 77 pemeriksaan jalur saja (bagian dari test:map/npm test
 # Opt-in: Chromium lokal terpasang; tidak mengunduh browser otomatis:
 CHROMIUM_EXECUTABLE=/usr/bin/chromium npm run test:navigation:browser # 35 cek nyata desktop/HP, no-write dan pelestarian data
 CHROMIUM_EXECUTABLE=/usr/bin/chromium npm run test:browser # 20 skenario browser produksi
-CHROMIUM_EXECUTABLE=/usr/bin/chromium npm run test:map:browser # 32 skenario Leaflet/KMZ/GPS/layar penuh/popup ringkas ODP
+CHROMIUM_EXECUTABLE=/usr/bin/chromium npm run test:map:browser # 52 skenario Leaflet/KMZ/GPS/pencarian layar penuh/popup ODP
 CHROMIUM_EXECUTABLE=/usr/bin/chromium npm run test:routes:browser # 22 skenario impor/Canvas/worker/mobile
 npm run test:render   # semua halaman ter-render (butuh server demo jalan)
 # Opt-in, hanya lingkungan uji Linux dengan sudo -n; Git/npm/systemctl dimock:

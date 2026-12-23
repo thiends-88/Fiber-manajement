@@ -1,13 +1,14 @@
 import { useEffect, useMemo, useState } from "react";
 import { GitBranch, Maximize2, Minus, Plus, Tag, X } from "lucide-react";
 import { EDGE_STYLE, NODE_H, NODE_STYLE, NODE_W, buildTopologyGraph, buildUpstreamChains } from "../lib/topology.js";
-import { Badge, Card, Empty, matchesQuery } from "./ui.jsx";
+import { Badge, Card, Empty } from "./ui.jsx";
 import { STATUS } from "../lib/fiber.js";
+import { matchesDeviceText } from "../lib/device-search.js";
 
 const ZOOMS = [0.6, 0.75, 0.9, 1, 1.15, 1.3, 1.5];
 
 /** Diagram alur jaringan: OLT → ODC → splitter → ODP (bisa bertingkat). */
-export default function TopologiDiagram({ graph: suppliedGraph, olts, odcs, odps, splitters, links, feederPorts, cores = [], query = "" }) {
+export default function TopologiDiagram({ graph: suppliedGraph, olts, odcs, odps, splitters, links, feederPorts, cores = [], query = "", deviceKey = "", selectionRevision = null }) {
   const [selected, setSelected] = useState(null);
   const [searchTarget, setSearchTarget] = useState("");
   const [zoom, setZoom] = useState(1);
@@ -19,27 +20,33 @@ export default function TopologiDiagram({ graph: suppliedGraph, olts, odcs, odps
   );
   const cleanQuery = query.trim();
   const searchMatches = useMemo(
-    () => cleanQuery
-      ? graph.nodes.filter((n) => matchesQuery(cleanQuery, n.title, n.sub, n.searchText, NODE_STYLE[n.kind]?.label))
+    () => deviceKey ? graph.nodes.filter(n => n.deviceKey === deviceKey) : cleanQuery
+      ? graph.nodes.filter((n) => matchesDeviceText(cleanQuery, n.title, n.sub, n.searchText, NODE_STYLE[n.kind]?.label))
       : [],
-    [graph, cleanQuery],
+    [graph, cleanQuery, deviceKey],
   );
   const searchMatchIds = useMemo(() => new Set(searchMatches.map((n) => n.id)), [searchMatches]);
 
   useEffect(() => {
-    if (!cleanQuery) {
+    if (!cleanQuery && !deviceKey) {
       setSearchTarget("");
       setSelected(null);
       return;
     }
-    if (searchMatches.length === 1) {
+    if (searchMatches.length === 1 || (deviceKey && searchMatches.length && !searchMatches.some(n => n.id === searchTarget))) {
       setSearchTarget(searchMatches[0].id);
       setSelected(searchMatches[0].id);
     } else if (!searchMatches.some((n) => n.id === searchTarget)) {
       setSearchTarget("");
       setSelected(null);
     }
-  }, [cleanQuery, searchMatches, searchTarget]);
+  }, [cleanQuery, deviceKey, searchMatches, searchTarget]);
+
+  const firstDeviceId = deviceKey ? searchMatches[0]?.id : "";
+  useEffect(() => {
+    // Memilih ID yang sama lagi tetap membuka rinciannya setelah sorotan ditutup.
+    if (firstDeviceId) { setSearchTarget(firstDeviceId); setSelected(firstDeviceId); }
+  }, [firstDeviceId, selectionRevision]);
 
   // Alur core ke hulu dari simpul terpilih (OLT → … → simpul ini)
   const chains = useMemo(() => (selected ? buildUpstreamChains(graph, selected, { maxKedalaman: 80 }) : []), [graph, selected]);
@@ -51,7 +58,7 @@ export default function TopologiDiagram({ graph: suppliedGraph, olts, odcs, odps
 
   // Sorot jalur (hulu + hilir) dari simpul yang dipilih
   const highlight = useMemo(() => {
-    if (!selected && !cleanQuery) return null;
+    if (!selected && !cleanQuery && !deviceKey) return null;
     const ns = new Set(selected ? [selected] : searchMatchIds);
     const es = new Set();
     if (!selected) {
@@ -78,7 +85,7 @@ export default function TopologiDiagram({ graph: suppliedGraph, olts, odcs, odps
     walk(selected, "up");
     walk(selected, "down");
     return { ns, es };
-  }, [selected, cleanQuery, searchMatchIds, graph]);
+  }, [selected, cleanQuery, deviceKey, searchMatchIds, graph]);
 
   if (!graph.nodes.length) {
     return <Empty text="Belum ada data jaringan untuk digambar. Tambahkan OLT, ODC, atau ODP terlebih dahulu." />;
@@ -91,7 +98,7 @@ export default function TopologiDiagram({ graph: suppliedGraph, olts, odcs, odps
 
   return (
     <div>
-      {cleanQuery && (
+      {(cleanQuery || deviceKey) && (
         <div className="mb-3 flex flex-wrap items-center gap-2 text-xs">
           <Badge cls={searchMatches.length ? "bg-cyan-500/15 text-cyan-300" : "bg-amber-500/15 text-amber-300"}>
             {searchMatches.length} simpul cocok
@@ -242,6 +249,7 @@ export default function TopologiDiagram({ graph: suppliedGraph, olts, odcs, odps
                 tabIndex={0}
                 aria-label={`${NODE_STYLE[n.kind]?.label || "Simpul"}: ${n.fullTitle || n.title}${n.sourceLabel ? `, ${n.sourceLabel}` : ""}`}
                 aria-pressed={isSel}
+                data-diagram-device-key={n.deviceKey}
                 onKeyDown={(ev) => {
                   if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); ev.stopPropagation(); setSelected(isSel ? null : n.id); }
                 }}

@@ -81,6 +81,7 @@ export default function NetworkMapCanvas({
   onSelect,
   onShowDetail,
   onOdpPopupChange,
+  fullPageControls,
 }) {
   const viewport = useRef(null),
     container = useRef(null),
@@ -343,6 +344,13 @@ export default function NetworkMapCanvas({
     let active = true,
       frame;
     const marker = markers.current.get(focus.key);
+    if (!marker) {
+      // Pilihan tanpa GPS tidak boleh meninggalkan popup perangkat sebelumnya.
+      engine.map.closePopup();
+      return;
+    }
+    if (focus.fromSearch)
+      engine.map.setView(marker.getLatLng(), Math.max(engine.map.getZoom(), focus.zoom || 18), { animate: false });
     if (marker)
       engine.clusters.zoomToShowLayer(marker, () => {
         // animate:false dapat memanggil callback saat zoomend masih berlangsung.
@@ -358,6 +366,8 @@ export default function NetworkMapCanvas({
             parent.spiderfy();
           marker.openPopup();
           marker.getElement()?.classList.add("network-map-selected");
+          if (focus.fromSearch && (!focus.fromFullscreenSearch || engine.map.getContainer().closest('[data-map-fullpage="true"]')))
+            engine.map.getContainer().focus({ preventScroll: true });
         });
       });
     return () => {
@@ -400,6 +410,7 @@ export default function NetworkMapCanvas({
       pointCount={points.length}
       routeCount={routes.length}
       onResize={() => engine?.map.invalidateSize({ animate: false })}
+      fullPageControls={fullPageControls}
     >
       <div
         ref={container}

@@ -2,12 +2,14 @@ import CoordinateFields from "../components/CoordinateFields.jsx";
 import { coordinateForm } from "../lib/coordinates.js";
 import { useDeviceEditorNavigation } from "../lib/use-device-editor-navigation.js";
 import DeviceEditorHeader from "../components/DeviceEditorHeader.jsx";
-import { useCallback, useEffect, useRef, useState } from "react";
+import DeviceSearch from "../components/DeviceSearch.jsx";
+import { buildDeviceSearchItems, filterDeviceSearchItems } from "../lib/device-search.js";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Network, Pencil, Plus, Trash2 } from "lucide-react";
 import { useSearchParams } from "react-router-dom";
 import { api } from "../lib/api.js";
 import { useAuth } from "../lib/auth.jsx";
-import { Card, Field, Modal, PageHeader, SearchBox, Toast, matchesQuery, useToast } from "../components/ui.jsx";
+import { Card, Field, Modal, PageHeader, Toast, useToast } from "../components/ui.jsx";
 import CoreManager from "../components/CoreManager.jsx";
 import SplitterManager from "../components/SplitterManager.jsx";
 import OdpInterfaceOrigins from "../components/OdpInterfaceOrigins.jsx";
@@ -78,9 +80,15 @@ export default function Odps() {
 
   const selected = odps.find((d) => d.id === selectedId);
   const navigation = useDeviceEditorNavigation({ selectedId: selected?.id, onSelect: setSelectedId, blocked: !!modal });
-  const shownOdps = odps.filter((d) =>
-    matchesQuery(query, d.name, d.odc_name, d.location, getCableInfo(d.cable_type)?.label ?? d.cable_type),
-  );
+  const searchItems = useMemo(() => buildDeviceSearchItems({ odps, odcs }).filter(item => item.kind === "odp"), [odps, odcs]);
+  const searchResults = useMemo(() => filterDeviceSearchItems(searchItems, query), [searchItems, query]);
+  const shownOdps = searchResults.map(item => item.record);
+  function chooseSearchResult(key) {
+    const item = searchResults.find(result => result.key === key);
+    if (!item || modal || saving) return;
+    if (filterDeviceSearchItems(searchItems, item.name).some(result => result.key === key)) setQuery(item.name);
+    navigation.open(item.id);
+  }
 
   return (
     <div>
@@ -99,9 +107,13 @@ export default function Odps() {
       </PageHeader>
 
       <div ref={navigation.listRef} role="region" aria-label="Daftar ODP" tabIndex={-1} className="mb-3 flex scroll-mt-16 flex-wrap items-center gap-3 focus:outline-none">
-        <SearchBox
+        <DeviceSearch
           value={query}
-          onChange={setQuery}
+          items={searchResults}
+          disabled={!!modal || saving}
+          onSelect={chooseSearchResult}
+          heading="Pilih perangkat untuk langsung ke area input"
+          onChange={value => { navigation.cancelPending(); setQuery(value); }}
           placeholder="Cari ODP (nama, ODC, lokasi, kabel)…"
           className="w-full sm:max-w-xs"
         />

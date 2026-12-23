@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { Boxes, Network, RefreshCw, Server, Share2, Workflow } from "lucide-react";
-import { Badge, Card, Empty, PageHeader, SearchBox } from "../components/ui.jsx";
+import { Badge, Card, Empty, PageHeader } from "../components/ui.jsx";
 import TopologiDiagram from "../components/TopologiDiagram.jsx";
 import InterfaceBadge from "../components/InterfaceBadge.jsx";
 import { Arrow, CoreChip, PohonJalur } from "../components/JalurCore.jsx";
@@ -10,25 +10,52 @@ import { interfaceLabel, sortInterfaces } from "../lib/interfaces.js";
 import { buildInterfaceRoutes, filterInterfaceGroups } from "../lib/interface-routes.js";
 import { buildInterfaceTopology } from "../lib/interface-topology.js";
 import { loadNetworkData } from "../lib/network-data.js";
+import DeviceSearch from "../components/DeviceSearch.jsx";
+import { buildDeviceSearchItems, deviceSearchKind, filterDeviceSearchItems, matchesDeviceText, searchDeviceKeys } from "../lib/device-search.js";
+import { useDeviceSearchFocus } from "../lib/use-device-search-focus.js";
 
 export default function Topologi() {
   const [data, setData] = useState(null);
   const [error, setError] = useState("");
   const [view, setView] = useState("alur");
   const [query, setQuery] = useState("");
+  const [searchPick, setSearchPick] = useState(null);
+  const resultsRef = useRef(null);
   const [params, setParams] = useSearchParams();
   const oltId = params.get("olt") || "";
   const portId = params.get("interface") || "";
-  const load = useCallback(async () => { setError(""); setData(await loadNetworkData()); }, []);
+  const load = useCallback(async () => { setError(""); setSearchPick(null); setData(null); setData(await loadNetworkData()); }, []);
   useEffect(() => { load().catch((e) => setError(e.message)); }, [load]);
 
   const routes = useMemo(() => buildInterfaceRoutes(data || {}), [data]);
-  const groups = useMemo(() => filterInterfaceGroups(routes.groups, { oltId, portId, query }), [routes, oltId, portId, query]);
-  const relevantOdcs = (data?.odcs || []).filter((d) => !oltId || Number(d.olt_id) === Number(oltId));
-  const showUnconnected = !portId;
-  const unconnectedOdcs = routes.unconnectedOdcs.filter((d) => showUnconnected && relevantOdcs.some((o) => o.id === d.id) && (!query.trim() || `${d.name} ${d.location || ""}`.toLowerCase().includes(query.trim().toLowerCase())));
-  const unconnectedOdps = routes.unconnectedOdps.filter((p) => showUnconnected && relevantOdcs.some((o) => o.id === p.odc_id) && (!query.trim() || `${p.name} ${p.location || ""}`.toLowerCase().includes(query.trim().toLowerCase())));
-  const diagram = useMemo(() => buildInterfaceTopology({ groups, unconnectedOdcs, unconnectedOdps, odcs: data?.odcs, cores: data?.cores }), [groups, data, oltId, portId, query]);
+  const scopedGroups = useMemo(() => filterInterfaceGroups(routes.groups, { oltId, portId }), [routes, oltId, portId]);
+  const unconnected = useMemo(() => {
+    const cabinets = new Set((data?.odcs || []).filter(d => !oltId || Number(d.olt_id) === Number(oltId)).map(d => d.id));
+    return {
+      odcs: routes.unconnectedOdcs.filter(d => !portId && cabinets.has(d.id)),
+      odps: routes.unconnectedOdps.filter(p => !portId && cabinets.has(p.odc_id)),
+    };
+  }, [routes, data, oltId, portId]);
+  const searchItems = useMemo(() => {
+    const keys = searchDeviceKeys(scopedGroups);
+    unconnected.odcs.forEach(d => keys.add(`odc-${d.id}`));
+    unconnected.odps.forEach(p => keys.add(`odp-${p.id}`));
+    return buildDeviceSearchItems(data || {}).filter(item => keys.has(item.key));
+  }, [data, scopedGroups, unconnected]);
+  const pickedDevice = searchItems.find(item => item.key === searchPick?.key) || null;
+  const searchResults = useMemo(() => filterDeviceSearchItems(searchItems, query), [searchItems, query]);
+  const groups = useMemo(() => filterInterfaceGroups(scopedGroups, { query: pickedDevice ? "" : query, device: pickedDevice }), [scopedGroups, query, pickedDevice]);
+  const unconnectedMatches = (record, kind) => pickedDevice ? pickedDevice.kind === kind && pickedDevice.id === Number(record.id)
+    : deviceSearchKind(query) ? deviceSearchKind(query) === kind : matchesDeviceText(query, record.name, record.location);
+  const unconnectedOdcs = unconnected.odcs.filter(d => unconnectedMatches(d, "odc"));
+  const unconnectedOdps = unconnected.odps.filter(p => unconnectedMatches(p, "odp"));
+  const diagram = useMemo(() => buildInterfaceTopology({ groups, unconnectedOdcs, unconnectedOdps, odcs: data?.odcs, cores: data?.cores }), [groups, data, unconnected, query, pickedDevice]);
+  useDeviceSearchFocus(pickedDevice ? searchPick : null, resultsRef);
+  function changeQuery(value) { setSearchPick(null); setQuery(value); }
+  function chooseSearchResult(key) {
+    const item = searchResults.find(result => result.key === key);
+    if (item) { setQuery(item.name); setSearchPick({ key: item.key }); }
+  }
 
   if (error) return <div className="card p-4" role="alert"><div className="font-semibold">Data Alur Core tidak dapat dimuat</div><p className="my-2 text-sm text-mut">{error}</p><button className="btn" onClick={() => load().catch((e) => setError(e.message))}>Coba lagi</button></div>;
   if (!data) return <div className="text-sm text-mut">Memuat alur interface…</div>;
@@ -69,7 +96,7 @@ export default function Topologi() {
               {options.map((p) => <option key={p.id} value={p.id}>{!oltId ? `${p.olt_name} / ` : ""}{interfaceLabel(p)}</option>)}
             </select>
           </label>
-          <div className="self-end"><SearchBox value={query} onChange={setQuery} placeholder="Cari ODP, ODC, interface, core, warna…" /></div>
+          <div className="self-end"><DeviceSearch value={query} items={searchResults} onChange={changeQuery} onSelect={chooseSearchResult} placeholder="Cari ODP, ODC, interface, core, warna…" heading="Pilih ODC/ODP untuk melihat jalur yang memuat ID tersebut" emptyText="Tidak ada saran ODC/ODP untuk kata ini. Jalur di bawah tetap mengikuti pencarian teks." /></div>
         </div>
         <details className="mt-3 text-xs text-mut">
           <summary className="cursor-pointer font-medium text-ink">Cara mencatat jalur di lapangan</summary>
@@ -88,11 +115,13 @@ export default function Topologi() {
         <Badge cls="bg-emerald-500/15 text-emerald-300"><Boxes size={12} className="mr-1" />{groups.length} jalur feeder</Badge>
         <Badge cls="bg-amber-500/15 text-amber-300"><Network size={12} className="mr-1" />{visibleOdpIds.size} ODP pada jalur ini</Badge>
         {selectedPort && <Badge cls={PORT_STATUS[selectedPort.status]?.cls}>Status tercatat: {PORT_STATUS[selectedPort.status]?.label}</Badge>}
-        {(oltId || portId || query) && <button className="btn py-1 text-xs" onClick={() => { setParams({}); setQuery(""); }}>Reset filter</button>}
+        {(oltId || portId || query) && <button className="btn py-1 text-xs" onClick={() => { setParams({}); changeQuery(""); }}>Reset filter</button>}
       </div>
       {unknown > 0 && !portId && <div className="mb-4 rounded-lg border border-amber-500/30 bg-amber-500/5 p-3 text-xs text-mut"><span className="font-semibold text-amber-300">{unknown} jalur belum memiliki interface asal.</span> Daftar port feeder pada ODC saja belum cukup untuk menentukan asal setiap core. <Link className="text-acc underline" to="/mapping">Lengkapi di Mapping Core</Link>.</div>}
 
-      {view === "diagram" ? <TopologiDiagram graph={diagram} query={query} /> : <div className="space-y-4">
+      <section ref={resultsRef} tabIndex={-1} aria-label="Hasil pencarian Alur Core" className="scroll-mt-16 focus:outline-none" data-search-device={pickedDevice?.key || ""}>
+      {pickedDevice && <p className="mb-3 text-xs text-mut">Pilihan: <strong className="text-ink">{pickedDevice.kind.toUpperCase()} · {pickedDevice.name}</strong> · jalur lengkap tetap ditampilkan. <Link className="text-acc underline" to={`/${pickedDevice.kind}?${pickedDevice.kind}=${pickedDevice.id}`}>Buka input {pickedDevice.kind.toUpperCase()}</Link></p>}
+      {view === "diagram" ? <TopologiDiagram graph={diagram} query={query} deviceKey={pickedDevice?.key || ""} selectionRevision={searchPick} /> : <div className="space-y-4">
         {groups.map((g) => <Card key={g.id}>
           <div className="flex flex-wrap items-center gap-2 text-sm">
             <Server size={16} className="text-cyan-300" /><span className="font-semibold">{g.olt?.name || "OLT ?"}</span><Arrow /><InterfaceBadge port={g.port} /><Arrow />
@@ -118,6 +147,7 @@ export default function Topologi() {
           <div className="flex flex-wrap gap-2">{unconnectedOdcs.map((d) => <Badge key={`d-${d.id}`} cls="bg-slate-500/15 text-slate-300">{d.name}</Badge>)}{unconnectedOdps.map((p) => <Badge key={`p-${p.id}`} cls="bg-amber-500/15 text-amber-300">{p.name}</Badge>)}</div>
         </Card>}
       </div>}
+      </section>
     </div>
   );
 }

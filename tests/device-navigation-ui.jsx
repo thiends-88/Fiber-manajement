@@ -70,7 +70,7 @@ export async function run({ frames, scrolls, flushFrames }) {
         assert.deepEqual(scrolls.at(-1).options, { behavior: "instant", block: "start", inline: "nearest" });
       });
       await check(`${kind}: Core/interface/splitter dan kembali ke baris tanpa request ulang`, async () => {
-        await wait(() => !host.querySelector('[role="status"]'), "Panel belum selesai memuat");
+        await wait(() => !Array.from(host.querySelectorAll('[role="status"]')).some(node => node.textContent.trim()), "Panel belum selesai memuat");
         const count = calls.length;
         for (const name of ["Core", kind === "ODC" ? "Interface feeder" : "Asal interface", "Splitter"]) {
           button(name).click();await wait(() => document.activeElement?.getAttribute("role") === "region" && document.activeElement.getAttribute("aria-label").includes(first.name), "Shortcut tidak berpindah bagian");

@@ -1,0 +1,95 @@
+/* Pencarian lokal: daftar dibatasi 20 opsi/halaman, di atas kanvas tetapi di bawah modal. */
+.device-search {
+  position: relative;
+  min-width: 0;
+  scroll-margin-top: 64px;
+}
+.device-search .input {
+  padding-left: 32px;
+  padding-right: 40px;
+}
+.device-search-clear {
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+}
+.device-search-menu {
+  position: absolute;
+  inset-inline: 0;
+  top: calc(100% + 6px);
+  z-index: 30;
+  overflow: hidden;
+  border: 1px solid var(--color-line);
+  border-radius: 10px;
+  color: var(--color-ink);
+  background: var(--color-panel);
+  box-shadow: 0 12px 24px #0005;
+}
+.device-search-heading,
+.device-search-empty {
+  padding: 10px 12px;
+  color: var(--color-mut);
+  font-size: 11px;
+  line-height: 1.5;
+}
+.device-search-options {
+  max-height: min(300px, 38dvh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+}
+.device-search-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-height: 64px;
+  padding: 10px 12px;
+  border-top: 1px solid var(--color-line);
+  cursor: pointer;
+}
+.device-search-option > svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+.device-search-option:hover,
+.device-search-option[aria-selected="true"] {
+  background: var(--color-acc-soft);
+  box-shadow: inset 3px 0 0 var(--color-acc);
+}
+.device-search-name,
+.device-search-meta {
+  display: block;
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+}
+.device-search-name {
+  font-size: 12px;
+  font-weight: 600;
+}
+.device-search-meta {
+  color: var(--color-mut);
+  font-size: 10px;
+}
+.device-search-missing {
+  color: #d97706;
+}
+.device-search-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  border-top: 1px solid var(--color-line);
+  color: var(--color-mut);
+  font-size: 11px;
+}
+.device-search-footer .btn {
+  min-width: 32px;
+  min-height: 32px;
+  padding: 6px;
+}

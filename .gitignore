@@ -40,3 +40,6 @@ data/
 
 # Artefak uji modal sambungan ODP dari peta
 .uji-odp-detail/
+
+# Artefak uji autocomplete ODC/ODP lintas menu
+.uji-search/
